@@ -70,7 +70,7 @@ def station_app(database, reader_address=None, scale_port=None, *, scale_unconfi
             return {"error": "Identidad no encontrada"}, 404
         media = request.args.get("formato", "50x50")
         try:
-            content = render_sticker(unit, kind, media, output)
+            content = render_sticker(unit, kind, media, output, strict_qr=central is not None)
         except ValueError as error:
             return {"error": str(error)}, 422
         if output == "svg":

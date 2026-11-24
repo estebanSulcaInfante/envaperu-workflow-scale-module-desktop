@@ -10,6 +10,7 @@ import textwrap
 from xml.etree import ElementTree as ET
 
 import qrcode
+from qr_contract import QrContractError, qr_value_for
 
 
 MEDIA = "50x50"
@@ -23,7 +24,7 @@ def _safe_text(value):
     return " ".join(str(value).split()).replace('"', "'")
 
 
-def render_sticker(unit, kind, media, output):
+def render_sticker(unit, kind, media, output, *, strict_qr=False):
     """Renderiza una identidad en 2up horizontal.
 
     ``identidad`` imprime solo la identidad, ``pesaje`` imprime bruto/tara/neto
@@ -39,6 +40,16 @@ def render_sticker(unit, kind, media, output):
         raise ValueError("Primero registre el pesaje")
     if kind == "retorno" and unit.get("neto") is None:
         raise ValueError("Primero registre el retorno")
+
+    try:
+        qr_value = qr_value_for(
+            label_id=unit.get("label_id"),
+            qr_value=unit.get("qr_value"),
+            local_scope=None if strict_qr else "mesa-inventory",
+            code=code,
+        )
+    except (QrContractError, ValueError) as error:
+        raise ValueError(str(error)) from error
 
     two_up = kind != "identidad"
     preview_width = PAPER_WIDTH_DOTS if two_up else LABEL_WIDTH_DOTS
@@ -84,13 +95,16 @@ def render_sticker(unit, kind, media, output):
         line(margin, 40, {"identidad": "IDENTIDAD DE MANGA", "pesaje": "PESAJE DE INVENTARIO", "retorno": "RETORNO DE ARMADO"}[kind])
         y = 78
         qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
-        qr.add_data(code)
+        qr.add_data(qr_value)
         qr.make()
         matrix = qr.get_matrix()
-        cell = 4
+        # The compact v1 payload is longer than a human code. Keep the same
+        # physical QR area readable while leaving room for real names/zones.
+        cell = 3 if len(qr_value) > 32 else 4
         size = len(matrix) * cell
         x = margin + (ink - size) // 2
-        job.append(f'QRCODE {x},{y},M,{cell},A,0,"{code}"')
+        escaped_qr = qr_value.replace("\\", "\\\\").replace('"', '\\"')
+        job.append(f'QRCODE {x},{y},M,{cell},A,0,"{escaped_qr}"')
         svg_x = x - origin
         modules = "".join(
             f"M{svg_x + col * cell} {y + row * cell}h{cell}v{cell}h-{cell}z"

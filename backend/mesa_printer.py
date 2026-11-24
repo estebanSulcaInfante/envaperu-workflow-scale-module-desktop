@@ -14,6 +14,7 @@ from flask import Response, current_app, jsonify, request
 
 from mesa_inventory_sticker import render_sticker
 from mesa_logging import log_event, log_peripheral_state
+from qr_contract import compact_qr_value
 
 
 class PrinterUnavailable(RuntimeError):
@@ -142,7 +143,7 @@ def return_label_data(codigo: str):
     try:
         row = connection.execute(
             """
-            SELECT u.code AS codigo, u.piece AS pieza, u.color, r.net_kg AS neto
+            SELECT u.code AS codigo, u.label_id, u.piece AS pieza, u.color, r.net_kg AS neto
             FROM units u LEFT JOIN receipts r ON r.code = u.code
             WHERE u.code = ?
             """,
@@ -150,7 +151,9 @@ def return_label_data(codigo: str):
         ).fetchone()
         if row is None:
             return None
-        return {**dict(row), "zona": "Retorno de armado", "bruto": None, "tara": None}
+        value = {**dict(row), "zona": "Retorno de armado", "bruto": None, "tara": None}
+        value["qr_value"] = compact_qr_value(value["label_id"])
+        return value
     finally:
         connection.close()
 
@@ -201,7 +204,7 @@ def register_printer_routes(app):
         printer_name = payload.get("printer_name")
         preview = f"/api/mesa/inventario/etiquetas/{codigo}/{kind}.svg?formato=50x50"
         try:
-            tspl = render_sticker(unit, kind, "50x50", "tspl")
+            tspl = render_sticker(unit, kind, "50x50", "tspl", strict_qr=central is not None)
             result = _printer(app).print_tspl(tspl, printer_name)
             copies = 1 if kind == "identidad" else 2
             return jsonify(**result, copies=copies, codigo=codigo, kind=kind, preview_url=preview), 202
@@ -217,7 +220,10 @@ def register_printer_routes(app):
             return jsonify(error="Retorno no encontrado"), 404
         try:
             kind = "retorno" if unit.get("neto") is not None else "identidad"
-            content = render_sticker(unit, kind, request.args.get("formato", "50x50"), output)
+            content = render_sticker(
+                unit, kind, request.args.get("formato", "50x50"), output,
+                strict_qr=central is not None,
+            )
         except ValueError as error:
             return jsonify(error=str(error)), 422
         if output == "svg":
@@ -234,7 +240,10 @@ def register_printer_routes(app):
         preview = f"/api/mesa/retornos/etiquetas/{codigo}.svg?formato=50x50"
         try:
             kind = "retorno" if unit.get("neto") is not None else "identidad"
-            result = _printer(app).print_tspl(render_sticker(unit, kind, "50x50", "tspl"), payload.get("printer_name"))
+            result = _printer(app).print_tspl(
+                render_sticker(unit, kind, "50x50", "tspl", strict_qr=central is not None),
+                payload.get("printer_name"),
+            )
             copies = 1 if kind == "identidad" else 2
             return jsonify(**result, copies=copies, codigo=codigo, kind=kind, preview_url=preview), 202
         except (ValueError, PrinterUnavailable, PrinterEmissionUncertain) as error:

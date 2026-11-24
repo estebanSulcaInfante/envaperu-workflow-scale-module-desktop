@@ -43,6 +43,35 @@ function cleanCode(value) {
   return code.startsWith('{') ? code : code.toUpperCase();
 }
 
+function labelIdFromQr(value) {
+  const raw = String(value || '').trim();
+  if (!raw.startsWith('{')) return null;
+  try {
+    const payload = JSON.parse(raw);
+    return payload && !Array.isArray(payload) && payload.v === 1
+      && typeof payload.label_id === 'string' ? payload.label_id.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveScannedCode(value, currentState) {
+  const raw = String(value || '').trim();
+  const labelId = labelIdFromQr(raw);
+  if (!labelId) return raw.toUpperCase();
+  const candidates = [
+    ...(currentState.mangas || []),
+    ...(currentState.pendientes || []),
+    ...(currentState.preetiquetas || []),
+  ];
+  const match = candidates.find((item) =>
+    String(item.label_id || '').toLowerCase() === labelId.toLowerCase()
+      || String(item.qr_value || '').trim() === raw
+      || (item.aliases || []).includes(raw),
+  );
+  return match?.codigo || null;
+}
+
 function parseWeight(value) {
   const normalized = String(value || '')
     .trim()
@@ -416,7 +445,11 @@ export default function MesaInventory({ initialView = 'c66' }) {
 
   const scanSessionReading = async (event) => {
     event?.preventDefault();
-    const code = cleanCode(scanner);
+    const code = resolveScannedCode(scanner, state);
+    if (labelIdFromQr(scanner) && !code) {
+      notify({ type: 'error', text: 'QR no reconocido. Revise la etiqueta y vuelva a escanear.' });
+      return;
+    }
     if (!code || !zone || scanBusy) return;
     setScanBusy(true);
     setDiscrepancy(null);
@@ -662,7 +695,11 @@ export default function MesaInventory({ initialView = 'c66' }) {
 
   const scanMesa = async (event) => {
     event?.preventDefault();
-    const code = cleanCode(scanner);
+    const code = resolveScannedCode(scanner, state);
+    if (labelIdFromQr(scanner) && !code) {
+      notify({ type: 'error', text: 'QR no reconocido. Revise la etiqueta y vuelva a escanear.' });
+      return;
+    }
     if (!code) return;
     let pendingItems = state.pendientes;
     let currentState = state;
@@ -810,7 +847,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
 
   const submitReview = async (event) => {
     event?.preventDefault();
-    const code = cleanCode(reviewCode || scanner);
+    const code = resolveScannedCode(reviewCode || scanner, state);
     if (!code || !isDesktop) return;
     try {
       const value = await callInventory('/revision', {

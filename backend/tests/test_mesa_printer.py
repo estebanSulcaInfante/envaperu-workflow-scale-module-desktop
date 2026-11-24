@@ -5,6 +5,7 @@ import pytest
 
 from mesa_pilot import create_app
 from mesa_printer import MesaPrinterService, PrinterEmissionUncertain, PrinterUnavailable
+from qr_contract import compact_qr_value
 
 
 class FakeWin32:
@@ -106,7 +107,7 @@ def test_central_label_source_is_used_and_identity_prints_one_copy(tmp_path):
 
         def label(self, code, area):
             self.calls.append((code, area))
-            return {"codigo": code, "pieza": "Tapa", "color": "Azul", "zona": "C66", "bruto": None, "tara": None, "neto": None}
+            return {"codigo": code, "label_id": "00000000-0000-4000-8000-000000000321", "qr_value": compact_qr_value("00000000-0000-4000-8000-000000000321"), "pieza": "Tapa", "color": "Azul", "zona": "C66", "bruto": None, "tara": None, "neto": None}
 
     central = Central()
     app = create_app(tmp_path / "mesa.sqlite3")
@@ -119,4 +120,23 @@ def test_central_label_source_is_used_and_identity_prints_one_copy(tmp_path):
     assert response.status_code == 202
     assert response.get_json()["copies"] == 1
     assert central.calls == [("INV-CENTRAL", "inventario")]
+
+
+def test_central_missing_qr_value_is_rejected_before_spooler(tmp_path):
+    class Central:
+        def label(self, code, area):
+            return {"codigo": code, "pieza": "Tapa", "color": "Azul", "zona": "C66"}
+
+    driver = FakeWin32()
+    app = create_app(tmp_path / "mesa.sqlite3")
+    app.extensions["mesa_central"] = Central()
+    app.extensions["mesa_printer_service"] = MesaPrinterService(driver)
+    response = app.test_client().post(
+        "/api/mesa/inventario/etiquetas/INV-CENTRAL/identidad/print",
+        json={"printer_name": "TSC-ESTACION-2"},
+    )
+
+    assert response.status_code == 422
+    assert "qr_value" in response.get_json()["error"]
+    assert not any(call[0] == "write" for call in driver.calls if isinstance(call, tuple))
 

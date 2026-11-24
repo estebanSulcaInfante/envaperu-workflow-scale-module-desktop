@@ -25,6 +25,31 @@ const stubFetch = (fetcher) => vi.stubGlobal('fetch', (url, options) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('MesaInventory', () => {
+  it('resuelve el JSON compacto del QR HID a la identidad humana en C66 y mesa', async () => {
+    const qr = '{"v":1,"label_id":"00000000-0000-4000-8000-000000000123"}';
+    const labeledState = {
+      ...state,
+      mangas: [{ ...state.mangas[0], label_id: '00000000-0000-4000-8000-000000000123', qr_value: qr, aliases: ['C66-001', qr] }],
+      pendientes: [{ ...state.pendientes[0], label_id: '00000000-0000-4000-8000-000000000456', qr_value: '{"v":1,"label_id":"00000000-0000-4000-8000-000000000456"}' }],
+      sesiones: [{ id: 'S1', zona: 'Z1', estado: 'abierta', lecturas: [] }],
+    };
+    const fetcher = vi.fn((url, options) => {
+      if (url.endsWith('/estado')) return answer(labeledState);
+      if (url.endsWith('/lecturas') && options?.method === 'POST') return answer({ mensaje: 'ok' });
+      return answer({});
+    });
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="c66" />);
+    await screen.findByRole('heading', { name: 'Inventario C66' });
+    fireEvent.change(screen.getByLabelText('Zona'), { target: { value: 'Z1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión C66' }));
+    const scanner = await screen.findByLabelText('Escanear QR de manga');
+    fireEvent.change(scanner, { target: { value: qr } });
+    fireEvent.submit(scanner.closest('form'));
+    await screen.findByText(/C66-001 · ok/);
+    expect(JSON.parse(fetcher.mock.calls.find(([url]) => url.endsWith('/lecturas'))[1].body).codigo).toBe('C66-001');
+  });
+
   it('abre sesión C66, conserva el lector enfocado y permite aceptar discrepancia de zona', async () => {
     let discrepancy = true;
     const fetcher = vi.fn((url, options) => {

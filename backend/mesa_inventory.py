@@ -18,6 +18,7 @@ from pathlib import Path
 
 from flask import current_app, g, has_app_context, jsonify, request
 from mesa_scale import ScaleCaptureError, consume_capture, validate_capture
+from qr_contract import compact_qr_value, pilot_label_id
 
 
 ZONES = (
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS inv_articulos (
 );
 CREATE TABLE IF NOT EXISTS inv_mangas (
     codigo TEXT PRIMARY KEY,
+    label_id TEXT,
     articulo_id TEXT NOT NULL,
     zona_id TEXT,
     estado TEXT NOT NULL,
@@ -81,6 +83,7 @@ CREATE TABLE IF NOT EXISTS inv_lecturas (
 );
 CREATE TABLE IF NOT EXISTS inv_preetiquetas (
     codigo TEXT PRIMARY KEY,
+    label_id TEXT,
     clave TEXT NOT NULL UNIQUE,
     estado TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -313,7 +316,7 @@ def _sync_returns(connection):
     try:
         rows = connection.execute(
             """
-            SELECT u.code, u.piece, u.color, u.status, r.net_kg
+            SELECT u.code, u.label_id, u.piece, u.color, u.status, r.net_kg
             FROM units u LEFT JOIN receipts r ON r.code = u.code
             WHERE r.net_kg IS NOT NULL
             """
@@ -330,10 +333,17 @@ def _sync_returns(connection):
             connection.execute(
                 """
                 INSERT INTO inv_mangas
-                    (codigo, articulo_id, zona_id, estado, neto, custodia_id, origen, updated_at)
-                VALUES (?, ?, NULL, ?, ?, 'Z-ALMACEN-PIEZAS', 'RETORNO', ?)
+                    (codigo, label_id, articulo_id, zona_id, estado, neto, custodia_id, origen, updated_at)
+                VALUES (?, ?, ?, NULL, ?, ?, 'Z-ALMACEN-PIEZAS', 'RETORNO', ?)
                 """,
-                (row["code"], article_id, state, row["net_kg"], _now()),
+                (
+                    row["code"],
+                    row["label_id"],
+                    article_id,
+                    state,
+                    row["net_kg"],
+                    _now(),
+                ),
             )
 
 
@@ -359,12 +369,50 @@ def _initialize_path(db_path):
         }
         if "baja_ref" not in manga_columns:
             connection.execute("ALTER TABLE inv_mangas ADD COLUMN baja_ref TEXT")
+        if "label_id" not in manga_columns:
+            connection.execute("ALTER TABLE inv_mangas ADD COLUMN label_id TEXT")
         if "custodia_id" not in manga_columns:
             connection.execute("ALTER TABLE inv_mangas ADD COLUMN custodia_id TEXT")
+        prelabel_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(inv_preetiquetas)")
+        }
+        if "label_id" not in prelabel_columns:
+            connection.execute("ALTER TABLE inv_preetiquetas ADD COLUMN label_id TEXT")
+        for row in connection.execute(
+            """
+            SELECT m.codigo, u.label_id
+            FROM inv_mangas m JOIN units u ON u.code = m.codigo
+            WHERE m.label_id IS NULL AND u.label_id IS NOT NULL
+            """
+        ):
+            connection.execute(
+                "UPDATE inv_mangas SET label_id = ? WHERE codigo = ?",
+                (row["label_id"], row["codigo"]),
+            )
+        for row in connection.execute("SELECT codigo FROM inv_mangas WHERE label_id IS NULL"):
+            connection.execute(
+                "UPDATE inv_mangas SET label_id = ? WHERE codigo = ?",
+                (pilot_label_id("mesa-inventory", row["codigo"]), row["codigo"]),
+            )
+        for row in connection.execute("SELECT codigo FROM inv_preetiquetas WHERE label_id IS NULL"):
+            connection.execute(
+                "UPDATE inv_preetiquetas SET label_id = ? WHERE codigo = ?",
+                (pilot_label_id("mesa-inventory", row["codigo"]), row["codigo"]),
+            )
         for column in ("estado_anterior", "bruto_anterior", "tara_anterior", "neto_anterior"):
             if column not in reading_columns:
                 connection.execute(f"ALTER TABLE inv_lecturas ADD COLUMN {column} TEXT")
         _ensure_catalog(connection)
+        for row in connection.execute("SELECT codigo FROM inv_mangas WHERE label_id IS NULL"):
+            connection.execute(
+                "UPDATE inv_mangas SET label_id = ? WHERE codigo = ?",
+                (pilot_label_id("mesa-inventory", row["codigo"]), row["codigo"]),
+            )
+        for row in connection.execute("SELECT codigo FROM inv_preetiquetas WHERE label_id IS NULL"):
+            connection.execute(
+                "UPDATE inv_preetiquetas SET label_id = ? WHERE codigo = ?",
+                (pilot_label_id("mesa-inventory", row["codigo"]), row["codigo"]),
+            )
         _sync_returns(connection)
     finally:
         connection.close()
@@ -413,10 +461,13 @@ def _state(connection):
     mangas = [
         dict(row)
         for row in connection.execute(
-            "SELECT codigo, articulo_id AS articulo, zona_id AS zona, zona_id AS zona_hallazgo, "
+            "SELECT codigo, label_id, articulo_id AS articulo, zona_id AS zona, zona_id AS zona_hallazgo, "
             "custodia_id AS custodia, origen AS procedencia, estado, neto FROM inv_mangas ORDER BY codigo"
         )
     ]
+    for manga in mangas:
+        manga["qr_value"] = compact_qr_value(manga["label_id"])
+        manga["aliases"] = [manga["codigo"], manga["qr_value"]]
     sessions = []
     for row in connection.execute("SELECT id, zona_id AS zona, estado FROM inv_sesiones ORDER BY id"):
         readings = [
@@ -435,9 +486,11 @@ def _state(connection):
     ]
     movements = [dict(row) for row in connection.execute("SELECT * FROM inv_movimientos ORDER BY id")]
     prelabels = [
-        {"codigo": row["codigo"]}
+        {"codigo": row["codigo"], "label_id": row["label_id"],
+         "qr_value": compact_qr_value(row["label_id"]),
+         "aliases": [row["codigo"], compact_qr_value(row["label_id"])]}
         for row in connection.execute(
-            "SELECT codigo FROM inv_preetiquetas WHERE estado = 'RESERVADA' ORDER BY codigo"
+            "SELECT codigo, label_id FROM inv_preetiquetas WHERE estado = 'RESERVADA' ORDER BY codigo"
         )
     ]
     return {
@@ -473,7 +526,7 @@ def label_data(codigo: str, db_path=None):
     try:
         row = connection.execute(
             """
-            SELECT m.codigo, a.nombre AS pieza, a.color, z.nombre AS zona,
+            SELECT m.codigo, m.label_id, a.nombre AS pieza, a.color, z.nombre AS zona,
                    m.estado, m.bruto, m.tara, m.neto
             FROM inv_mangas m
             JOIN inv_articulos a ON a.id = m.articulo_id
@@ -483,14 +536,18 @@ def label_data(codigo: str, db_path=None):
             (codigo,),
         ).fetchone()
         if row is not None:
-            return dict(row)
+            value = dict(row)
+            value["qr_value"] = compact_qr_value(value["label_id"])
+            return value
         prelabel = connection.execute(
-            "SELECT codigo, estado FROM inv_preetiquetas WHERE codigo = ?", (codigo,)
+            "SELECT codigo, label_id, estado FROM inv_preetiquetas WHERE codigo = ?", (codigo,)
         ).fetchone()
         if prelabel is None:
             return None
         return {
-            "codigo": prelabel["codigo"], "pieza": None, "color": None, "zona": None,
+            "codigo": prelabel["codigo"], "label_id": prelabel["label_id"],
+            "qr_value": compact_qr_value(prelabel["label_id"]),
+            "pieza": None, "color": None, "zona": None,
             "estado": prelabel["estado"], "bruto": None, "tara": None, "neto": None,
         }
     finally:
@@ -741,8 +798,8 @@ def register_inventory_routes(app):
                 return jsonify(replay[0]), replay[1]
             code = _next_code(connection, "INV-", "inv_preetiquetas")
             connection.execute(
-                "INSERT INTO inv_preetiquetas (codigo, clave, estado, created_at) VALUES (?, ?, 'RESERVADA', ?)",
-                (code, clave, _now()),
+                "INSERT INTO inv_preetiquetas (codigo, label_id, clave, estado, created_at) VALUES (?, ?, ?, 'RESERVADA', ?)",
+                (code, pilot_label_id("mesa-inventory", code), clave, _now()),
             )
             response = {"codigo": code}
             _save_request(connection, clave, "preetiqueta", response, 201, _fingerprint({}))
@@ -786,7 +843,7 @@ def register_inventory_routes(app):
             if not code:
                 code = _next_code(connection, "INV-MESA-", "inv_mangas")
             prelabel = connection.execute(
-                "SELECT estado FROM inv_preetiquetas WHERE codigo = ?", (code,)
+                "SELECT estado, label_id FROM inv_preetiquetas WHERE codigo = ?", (code,)
             ).fetchone()
             existing = connection.execute("SELECT * FROM inv_mangas WHERE codigo = ?", (code,)).fetchone()
             if existing is not None:
@@ -801,10 +858,10 @@ def register_inventory_routes(app):
                 connection.execute(
                     """
                     INSERT INTO inv_mangas
-                        (codigo, articulo_id, zona_id, estado, custodia_id, origen, updated_at)
-                    VALUES (?, ?, ?, 'PENDIENTE_PESAJE', 'Z-ALMACEN-PIEZAS', 'INVENTARIO', ?)
+                        (codigo, label_id, articulo_id, zona_id, estado, custodia_id, origen, updated_at)
+                    VALUES (?, ?, ?, ?, 'PENDIENTE_PESAJE', 'Z-ALMACEN-PIEZAS', 'INVENTARIO', ?)
                     """,
-                    (code, article_id, zone_id, _now()),
+                    (code, (prelabel["label_id"] if prelabel else pilot_label_id("mesa-inventory", code)), article_id, zone_id, _now()),
                 )
                 if prelabel:
                     connection.execute("UPDATE inv_preetiquetas SET estado = 'VINCULADA' WHERE codigo = ?", (code,))

@@ -4,6 +4,7 @@ import pytest
 
 from mesa_pilot import create_app
 from mesa_inventory import label_data
+from qr_contract import compact_qr_value
 
 
 @pytest.fixture()
@@ -429,6 +430,7 @@ def test_return_identity_is_visible_without_creating_inventory_movement(client):
         "/api/mesa/receive",
         json={"code": code, "net_kg": "1.250", "request_id": "return-inventory-001"},
     )
+    return_unit = next(item for item in client.get("/api/mesa/state").get_json()["units"] if item["code"] == code)
     after = inventory_state(client)
     manga = next(item for item in after["mangas"] if item["codigo"] == code)
 
@@ -437,6 +439,39 @@ def test_return_identity_is_visible_without_creating_inventory_movement(client):
     assert len(after["movimientos"]) == len(before["movimientos"])
     assert manga["estado"] == "RECIBIDA"
     assert manga["neto"] == "1.250"
+    assert manga["label_id"] == return_unit["label_id"]
+    assert manga["qr_value"] == return_unit["qr_value"]
+    assert manga["qr_value"] == compact_qr_value(manga["label_id"])
+
+
+def test_return_shadow_rebuild_keeps_pilot_identity_after_historical_gap(client):
+    union = client.post(
+        "/api/mesa/unions", json={"codes": ["OFDEMO-OT101-M003", "OFDEMO-OT101-M001"]}
+    )
+    code = union.get_json()["code"]
+    received = client.post(
+        "/api/mesa/receive",
+        json={"code": code, "net_kg": "1.250", "request_id": "return-shadow-gap-001"},
+    )
+    first = next(item for item in inventory_state(client)["mangas"] if item["codigo"] == code)
+
+    connection = sqlite3.connect(client.application.config["MESA_DB_PATH"])
+    connection.execute("DELETE FROM inv_mangas WHERE codigo = ?", (code,))
+    connection.execute("UPDATE units SET label_id = NULL WHERE code = ?", (code,))
+    connection.commit()
+    connection.close()
+
+    migrated_app = create_app(client.application.config["MESA_DB_PATH"])
+    with migrated_app.test_client() as migrated_client:
+        rebuilt = next(
+            item for item in migrated_client.get("/api/mesa/inventario/estado").get_json()["mangas"]
+            if item["codigo"] == code
+        )
+
+    assert union.status_code == 201
+    assert received.status_code == 201
+    assert rebuilt["label_id"] == first["label_id"]
+    assert rebuilt["qr_value"] == first["qr_value"]
 
 
 def test_received_return_has_no_hallazgo_until_first_read_and_restores_null_on_delete(client):

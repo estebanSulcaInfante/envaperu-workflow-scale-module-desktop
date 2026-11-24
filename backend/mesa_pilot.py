@@ -21,11 +21,13 @@ from flask import Flask, Response, g, jsonify, request
 from qrcode.image.svg import SvgImage
 
 from mesa_logging import configure_mesa_logging, instrument_flask, log_event
+from qr_contract import compact_qr_value, pilot_label_id
 
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS units (
     code TEXT PRIMARY KEY,
+    label_id TEXT,
     piece TEXT NOT NULL,
     color TEXT NOT NULL,
     lot TEXT,
@@ -95,6 +97,14 @@ def _init_database(app: Flask) -> None:
     connection = _connect(app)
     try:
         connection.executescript(_SCHEMA)
+        unit_columns = {row["name"] for row in connection.execute("PRAGMA table_info(units)")}
+        if "label_id" not in unit_columns:
+            connection.execute("ALTER TABLE units ADD COLUMN label_id TEXT")
+        for row in connection.execute("SELECT code FROM units WHERE label_id IS NULL"):
+            connection.execute(
+                "UPDATE units SET label_id = ? WHERE code = ?",
+                (pilot_label_id("mesa-returns", row["code"]), row["code"]),
+            )
         receipt_columns = {row["name"] for row in connection.execute("PRAGMA table_info(receipts)")}
         for column in ("scale_token", "scale_base", "scale_kg"):
             if column not in receipt_columns:
@@ -104,10 +114,11 @@ def _init_database(app: Flask) -> None:
             connection.executemany(
                 """
                 INSERT INTO units
-                    (code, piece, color, lot, status, origins_json, origin_key, created_at)
-                VALUES (?, ?, ?, ?, 'available', '[]', NULL, ?)
+                    (code, label_id, piece, color, lot, status, origins_json, origin_key, created_at)
+                VALUES (?, ?, ?, ?, ?, 'available', '[]', NULL, ?)
                 """,
-                [(*unit, created_at) for unit in _SEED_UNITS],
+                [(code, pilot_label_id("mesa-returns", code), piece, color, lot, created_at)
+                 for code, piece, color, lot in _SEED_UNITS],
             )
     finally:
         connection.close()
@@ -120,8 +131,12 @@ def _db() -> sqlite3.Connection:
 
 
 def _row_to_unit(row: sqlite3.Row) -> dict:
+    qr_value = compact_qr_value(row["label_id"])
     return {
         "code": row["code"],
+        "label_id": row["label_id"],
+        "qr_value": qr_value,
+        "aliases": [row["code"], qr_value],
         "piece": row["piece"],
         "color": row["color"],
         "lot": row["lot"],
@@ -233,7 +248,7 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
     def state():
         connection = _db()
         units = connection.execute(
-            "SELECT code, piece, color, lot, status, origins_json FROM units ORDER BY code"
+            "SELECT code, label_id, piece, color, lot, status, origins_json FROM units ORDER BY code"
         ).fetchall()
         receipts = connection.execute(
             "SELECT code, net_kg, created_at FROM receipts ORDER BY created_at, code"
@@ -330,10 +345,10 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
             connection.execute(
                 """
                 INSERT INTO units
-                    (code, piece, color, lot, status, origins_json, origin_key, created_at)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
+                    (code, label_id, piece, color, lot, status, origins_json, origin_key, created_at)
+                VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
                 """,
-                (code, first["piece"], first["color"], lot, json.dumps(sorted(codes)), origin_key, created_at),
+                (code, pilot_label_id("mesa-returns", code), first["piece"], first["color"], lot, json.dumps(sorted(codes)), origin_key, created_at),
             )
             connection.executemany(
                 "UPDATE units SET status = 'reserved' WHERE code = ?",
@@ -430,12 +445,18 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
 
     @app.get("/api/mesa/qr/<code>.svg")
     def qr(code):
-        unit = central.label(code, "retornos") if central else _db().execute("SELECT code FROM units WHERE code = ?", (code,)).fetchone()
+        unit = central.label(code, "retornos") if central else _db().execute("SELECT code, label_id FROM units WHERE code = ?", (code,)).fetchone()
         if unit is None:
             raise MesaPilotError(f"No existe la unidad {code}", 404)
         # Mantener el quiet zone estándar de cuatro módulos para escaneo físico.
         qr_code = qrcode.QRCode(border=4, box_size=8)
-        qr_code.add_data(code)
+        if central is not None:
+            qr_value = unit.get("qr_value") if isinstance(unit, dict) else None
+            if not qr_value:
+                raise MesaPilotError("Central no entregó qr_value para la etiqueta", 422)
+        else:
+            qr_value = compact_qr_value(unit["label_id"])
+        qr_code.add_data(qr_value)
         qr_code.make(fit=True)
         image = qr_code.make_image(image_factory=SvgImage)
         output = io.BytesIO()

@@ -75,6 +75,23 @@ def test_mesa_stickers_have_no_company_brand_and_a_dashed_content_separator(kind
     assert len(separator_rects) == len(separator_bars)
 
 
+@pytest.mark.parametrize("code", ["INV-000123", "INV-MESA-001", "INV-MESA-31ACB790FE84"])
+def test_orphan_identity_title_is_centered_in_print_and_preview(code):
+    unit = {**UNIT, "codigo": code}
+    title = "MANGA HUÉRFANA"
+    tspl = render_sticker(unit, "identidad", "50x50", "tspl")
+    x = int(re.search(r'^TEXT (\d+),40,"2",0,1,1,"MANGA HUÉRFANA"', tspl, re.M)[1])
+    assert x - 24 + len(title) * 12 / 2 == 200
+    svg = ET.fromstring(render_sticker(unit, "identidad", "50x50", "svg"))
+    heading = next(t for t in svg.iter("{http://www.w3.org/2000/svg}text") if t.text == title)
+    assert (heading.get("x"), heading.get("text-anchor")) == ("200", "middle")
+
+
+def test_existing_production_bag_does_not_get_orphan_title():
+    tspl = render_sticker({**UNIT, "codigo": "OF000001-OT0002-M003"}, "identidad", "50x50", "tspl")
+    assert '"IDENTIDAD DE MANGA"' in tspl
+
+
 def test_union_identity_uses_union_title():
     unit = {**UNIT, "codigo": "UNION-001"}
     tspl = render_sticker(unit, "identidad", "50x50", "tspl")

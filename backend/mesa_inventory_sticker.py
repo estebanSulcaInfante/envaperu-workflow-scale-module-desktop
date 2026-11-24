@@ -161,9 +161,11 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
                 attrib={"data-role": "separator"},
             )
 
-        def line(x, y, value, scale=1):
+        def line(x, y, value, scale=1, *, centered=False):
             value = _safe_text(value)
-            job.append(f'TEXT {x},{y},"2",0,{scale},{scale},"{value}"')
+            # TSPL font 2 has a fixed 12-dot advance at scale 1.
+            print_x = x - len(value) * 12 * scale // 2 if centered else x
+            job.append(f'TEXT {print_x},{y},"2",0,{scale},{scale},"{value}"')
             item = ET.SubElement(
                 svg_group,
                 "text",
@@ -172,14 +174,18 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
                 fill="black",
                 attrib={"font-family": "monospace", "font-size": str(20 * scale)},
             )
+            if centered:
+                item.set("text-anchor", "middle")
             item.text = value
 
-        title = "UNIÓN DE MANGAS" if kind == "identidad" and _is_union(unit) else {
-            "identidad": "IDENTIDAD DE MANGA",
-            "pesaje": "PESAJE DE INVENTARIO",
-            "retorno": "RETORNO DE ARMADO",
-        }[kind]
-        line(margin, 40, title)
+        inventory_identity = code.startswith("INV-MESA-") or re.fullmatch(r"INV-\d+", code)
+        if kind == "identidad" and _is_union(unit):
+            line(margin, 40, "UNIÓN DE MANGAS")
+        elif kind == "identidad" and inventory_identity and unit.get("estado") != "RESERVADA":
+            line(origin + LABEL_WIDTH_DOTS // 2, 40, "MANGA HUÉRFANA", centered=True)
+        else:
+            title = {"identidad": "IDENTIDAD DE MANGA", "pesaje": "PESAJE DE INVENTARIO", "retorno": "RETORNO DE ARMADO"}[kind]
+            line(margin, 40, title)
         qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
         qr.add_data(qr_value)
         qr.make()

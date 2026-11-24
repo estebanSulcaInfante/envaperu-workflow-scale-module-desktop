@@ -11,14 +11,29 @@ from sqlalchemy.exc import IntegrityError
 from app import db
 from app.models.scm_post_reprint import ScmPostReprintJournal, ScmPostReprintEvent
 from app.services.scm_prelabel_service import ScmPrelabelService, _station_timezone
-from app.services.scm_regularized_print_layout import regularized_weight_column
 from app.services.printer_service import get_printer_service
 from app.services.central_api_client import CentralApiError
 
 
 class PostReprintRenderer:
     VERSION = 'POSTPESAJE_COPY_TSPL_1'
-    REGULARIZED_VERSION = 'PESAJE_HISTORICO_COPY_TSPL_1'
+    REGULARIZED_VERSION = 'PESAJE_HISTORICO_COPY_TSPL_2'
+
+    @staticmethod
+    def _historical_render_payload(payload):
+        """Adapt a verified historical source to the native POSTPESAJE layout.
+
+        These fields exist only in the renderer copy.  The source payload and
+        its hash remain documentary evidence and are never changed.
+        """
+        adapted = dict(payload)
+        adapted.setdefault('fecha_ot', adapted.get('fecha_operativa'))
+        if not adapted.get('of_ot'):
+            of_code = adapted.get('of_codigo')
+            ot_code = adapted.get('ot_codigo')
+            if of_code and ot_code:
+                adapted['of_ot'] = f'{of_code} - {ot_code}'
+        return adapted
 
     def render(self, job):
         historical = job.get('job_kind') == 'PESAJE_HISTORICO_COPY'
@@ -35,7 +50,8 @@ class PostReprintRenderer:
             UUID(str(job.get(key)))
         if historical and (
             payload.get('source_historical_manga_id') != job['source_historical_manga_id']
-            or (payload.get('template') or {}).get('version') != self.REGULARIZED_VERSION
+            or payload.get('document_type') != 'POSTPESAJE'
+            or (payload.get('template') or {}).get('version') != 'POSTPESAJE_TSPL_5'
         ):
             raise ValueError('La identidad o plantilla histórica no coincide')
         if re.search(r'[\x00-\x1f\x7f]', ''.join(self._strings(payload))):
@@ -44,6 +60,8 @@ class PostReprintRenderer:
             raise ValueError('Solo se admiten comprobantes POSTPESAJE sin QR nuevo')
         if not historical and (payload.get('template') or {}).get('version') != 'POSTPESAJE_TSPL_5':
             raise ValueError('Plantilla fuente no compatible; requiere revision')
+        if historical and payload.get('qr'):
+            raise ValueError('La copia histórica no admite QR nuevo')
         copies = job.get('copias')
         if isinstance(copies, bool) or not isinstance(copies, int) or copies < 1:
             raise ValueError('Cantidad de copias invalida')
@@ -51,7 +69,8 @@ class PostReprintRenderer:
         if copies > 50:
             raise ValueError('El protocolo admite hasta 50 copias por trabajo')
         renderer = ScmPrelabelService()
-        label = {'payload': payload, 'tipo': 'POSTPESAJE'}
+        render_payload = self._historical_render_payload(payload) if historical else payload
+        label = {'payload': render_payload, 'tipo': 'POSTPESAJE'}
         stamp = datetime.now(timezone.utc).astimezone(_station_timezone('America/Lima')).strftime('%d/%m/%Y %H:%M')
         pages, sheets = [], []
         for offset in range(0, copies, 2):
@@ -59,11 +78,8 @@ class PostReprintRenderer:
             columns = []
             for slot in range(min(2, copies-offset)):
                 x = renderer.LEFT_X if slot == 0 else renderer.RIGHT_X
-                if historical:
-                    tspl_column, svg_column = regularized_weight_column(x, payload)
-                else:
-                    tspl_column = renderer._column(x, label, stamp)
-                    svg_column = renderer._svg_column(x, label, stamp)
+                tspl_column = renderer._column(x, label, stamp)
+                svg_column = renderer._svg_column(x, label, stamp)
                 pages.append(tspl_column)
                 columns.append(svg_column)
             pages.append('PRINT 1,1')

@@ -257,6 +257,11 @@ class ScmPrelabelService:
     def _weight_values(cls, payload):
         document_type = cls._document_type(payload)
         is_final = document_type == "POSTPESAJE"
+        historical_without_count = (
+            is_final
+            and payload.get("source_historical_manga_id")
+            and not payload.get("cantidad_confirmada_un")
+        )
         template_version = (payload.get("template") or {}).get("version")
         quantity_source = payload.get("fuente_cantidad")
         if not is_final:
@@ -305,7 +310,7 @@ class ScmPrelabelService:
             ),
             "contribution": cls._display_kg(
                 payload.get("aporte_desde_control_anterior_kg")
-            ),
+            ) if not historical_without_count else "-",
             "quantity_label": quantity_label,
             "quantity": (
                 payload.get("cantidad_confirmada_un")
@@ -314,8 +319,12 @@ class ScmPrelabelService:
             "fabricated_theoretical": cls._display_kg(
                 fabricated_theoretical
             ),
-            "shows_units": payload.get("cantidad_acumulada_un") is not None
-            or is_final,
+            "shows_units": (
+                False
+                if historical_without_count
+                else payload.get("cantidad_acumulada_un") is not None
+                or is_final
+            ),
         }
 
     @staticmethod
@@ -455,6 +464,11 @@ class ScmPrelabelService:
 
     def _structured_post_weight_column(self, x, payload, values, order_context, operational_datetime):
         geometry = self._structured_post_column_values(payload, values, order_context)
+        contribution_text = (
+            values["contribution"]
+            if payload.get("source_historical_manga_id") and values["contribution"] == "-"
+            else f'+{_safe(values["contribution"], 9)}'
+        )
         commands = [
             f"BOX {x + 1},2,{x + self.STICKER_WIDTH - 2},398,2",
             f'TEXT {x + 8},12,"2",0,1,1,"MANGA: {_safe(payload.get("codigo_manga"), 32)}"',
@@ -484,7 +498,7 @@ class ScmPrelabelService:
             f'BAR {x + 8},{geometry["bar_y"]},{self.STICKER_WIDTH - 16},2',
             f'TEXT {x + 8},{geometry["title_y"]},"3",0,1,1,"{_safe(values["title"], 38)}"',
             f'TEXT {x + 8},{geometry["contribution_label_y"]},"1",0,1,1,"{values["contribution_label"]}"',
-            f'TEXT {x + self.STICKER_WIDTH - 8 - 24 * len("+" + _safe(values["contribution"], 9))},{geometry["contribution_y"]},"4",0,1,1,"+{_safe(values["contribution"], 9)}"',
+            f'TEXT {x + self.STICKER_WIDTH - 8 - 24 * len(contribution_text)},{geometry["contribution_y"]},"4",0,1,1,"{contribution_text}"',
         ])
         if values["shows_units"]:
             commands.extend([
@@ -502,7 +516,11 @@ class ScmPrelabelService:
         payload = item["payload"]
         is_post = self._document_type(payload) == "POSTPESAJE"
         values = self._weight_values(payload)
-        contribution_text = "+" + _safe(values["contribution"], 9)
+        contribution_text = (
+            values["contribution"]
+            if payload.get("source_historical_manga_id") and values["contribution"] == "-"
+            else "+" + _safe(values["contribution"], 9)
+        )
         contribution_x = (
             x + self.STICKER_WIDTH - 8 - 24 * len(contribution_text)
             if is_post else x + 286
@@ -827,6 +845,11 @@ class ScmPrelabelService:
 
     def _svg_structured_post_weight_column(self, x, payload, values, order_context, operational_datetime):
         geometry = self._structured_post_column_values(payload, values, order_context)
+        contribution_text = (
+            values["contribution"]
+            if payload.get("source_historical_manga_id") and values["contribution"] == "-"
+            else f'+{values["contribution"]}'
+        )
         text = lambda y, value, size=15, weight=600, anchor="start", x_pos=None: (
             f'<text x="{x_pos if x_pos is not None else x + 8}" y="{y}" '
             f'font-family="Arial, sans-serif" font-size="{size}" '
@@ -867,7 +890,7 @@ class ScmPrelabelService:
             f'x2="{x + 392}" y2="{geometry["bar_y"]}" stroke="#111" stroke-width="2"/>',
             text(geometry["bar_y"] + 25, values["title"], 20, 900),
             text(geometry["bar_y"] + 48, values["contribution_label"], 13, 700),
-            text(geometry["bar_y"] + 87, f'+{values["contribution"]}', 32, 900, "end", x + 392),
+            text(geometry["bar_y"] + 87, contribution_text, 32, 900, "end", x + 392),
         ])
         if values["shows_units"]:
             parts.extend((
@@ -903,6 +926,11 @@ class ScmPrelabelService:
         )
         legacy_shift = (
             self._legacy_post_layout_shift(legacy_post_lines) if is_post else 0
+        )
+        contribution_text = (
+            values["contribution"]
+            if payload.get("source_historical_manga_id") and values["contribution"] == "-"
+            else f'+{values["contribution"]}'
         )
         text = lambda y, value, size=15, weight=600, anchor="start", x_pos=None: (
             f'<text x="{x_pos if x_pos is not None else x + 8}" y="{y}" '
@@ -941,7 +969,7 @@ class ScmPrelabelService:
             'stroke="#111" stroke-width="2"/>',
             text(232 + legacy_shift, values["title"], 20, 900),
             text(254 + legacy_shift, values["contribution_label"], 13, 700),
-            text((294 + legacy_shift) if is_post else 270, f'+{values["contribution"]}', 32, 900, "end", x + 392),
+            text((294 + legacy_shift) if is_post else 270, contribution_text, 32, 900, "end", x + 392),
             *([] if is_post else [text(289, _safe(payload.get("pieza_color"), 46), 13, 600)]),
         ])
         if values["shows_units"]:

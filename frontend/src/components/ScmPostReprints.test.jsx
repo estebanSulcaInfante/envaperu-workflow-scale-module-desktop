@@ -49,7 +49,7 @@ describe('POST copies queue', () => {
     fireEvent.click(screen.getByText('Consultar copias autorizadas'));
     await screen.findByText('Comprobante de pesaje final regularizado');
     expect(scmPostReprintsApi.print).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Imprimir comprobante' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reimprimir' }));
     await screen.findByText(/Recepción física sin confirmar/);
     expect(scmPostReprintsApi.print).toHaveBeenCalledWith('historical-1');
   });

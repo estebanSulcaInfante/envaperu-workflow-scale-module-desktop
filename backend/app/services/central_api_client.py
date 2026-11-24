@@ -217,7 +217,7 @@ class CentralApiClient:
 
     @staticmethod
     def _post_reprint_renderer_query(path):
-        return f'{path}?supported_renderer=PESAJE_HISTORICO_COPY_TSPL_1'
+        return f'{path}?supported_renderer=PESAJE_HISTORICO_COPY_TSPL_2'
 
     def ack_post_reprint_job(self, station_id, job_id, evidence):
         return self._request('POST', f'/api/integration/v1/stations/{station_id}/post-reprint-jobs/{job_id}/ack',

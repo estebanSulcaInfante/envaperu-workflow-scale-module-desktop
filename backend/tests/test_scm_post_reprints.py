@@ -112,11 +112,13 @@ def test_historical_final_uses_dated_source_and_can_be_acknowledged(app):
         job_kind="PESAJE_HISTORICO_COPY",
         renderer_version=PostReprintRenderer.REGULARIZED_VERSION,
         payload={
-            "document_type": "PESAJE_HISTORICO",
+            "document_type": "POSTPESAJE",
             "codigo_manga": "OF000154-OT570-M003",
             "source_historical_manga_id": historical_id,
-            "template": {"version": PostReprintRenderer.REGULARIZED_VERSION},
+            "template": {"version": "POSTPESAJE_TSPL_5"},
             "pieza_color": "SARTÉN COCINA ANITA TURQUESA PASTEL",
+            "of_codigo": "OF000154",
+            "ot_codigo": "OT570",
             "fecha_local_pesaje": "2026-11-16",
             "fecha_operativa": "2026-11-13",
             "turno": "DIA",
@@ -128,12 +130,23 @@ def test_historical_final_uses_dated_source_and_can_be_acknowledged(app):
     item["payload_hash"] = hashlib.sha256(json.dumps(
         item["payload"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")).hexdigest()
+    source_payload = item["payload"].copy()
     tspl, svg = PostReprintRenderer().render(item)
+    assert item["payload"] == source_payload
+    assert "fuente_cantidad" not in item["payload"]
+    assert "aporte_desde_control_anterior_kg" not in item["payload"]
+    assert "cantidad_confirmada_un" not in item["payload"]
     for output in (tspl, svg):
         assert output.count("OF000154-OT570-M003") == 2
-        assert output.count("F. PESAJE: 16/11/2026") == 2
-        assert output.count("F. OT: 13/11/2026") == 2
-        assert output.count("TARA 0,000 kg") == 2
+        assert output.count("F.OT: 13/11/2026") == 2
+        assert output.count("AVANCE EN KG") == 2
+        if output.startswith("SIZE"):
+            assert output.count(',"-"') == 2
+        else:
+            assert output.count(">-</text>") == 2
+        assert "+8.50" not in output
+        assert "ENTREGA A ARMADO" not in output
+        assert "REGULARIZACION HISTÓRICA" not in output
         assert "QRCODE" not in output
     client, printer = Client(item), Printer()
     service = PostReprintService(client=client, printer=printer)
@@ -141,6 +154,28 @@ def test_historical_final_uses_dated_source_and_can_be_acknowledged(app):
     service.execute(item["copy_job_id"])
     assert printer.calls == [tspl]
     assert client.acks[0]["renderer_version"] == PostReprintRenderer.REGULARIZED_VERSION
+
+
+def test_historical_v1_layout_is_rejected():
+    item = job()
+    historical_id = str(uuid4())
+    item.update(
+        job_kind="PESAJE_HISTORICO_COPY",
+        renderer_version="PESAJE_HISTORICO_COPY_TSPL_1",
+        source_historical_manga_id=historical_id,
+        payload={
+            "document_type": "PESAJE_HISTORICO",
+            "source_historical_manga_id": historical_id,
+            "template": {"version": "PESAJE_HISTORICO_COPY_TSPL_1"},
+        },
+    )
+    item.pop("source_label_id")
+    item.pop("source_pesaje_id")
+    item["payload_hash"] = hashlib.sha256(json.dumps(
+        item["payload"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+    with pytest.raises(ValueError, match="Contrato de copia"):
+        PostReprintRenderer().render(item)
 
 
 def test_copy_renderer_uses_catalog_snapshot_identity_and_keeps_tspl_svg_in_sync():

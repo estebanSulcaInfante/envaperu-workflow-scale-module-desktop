@@ -39,7 +39,7 @@ export default function ScmPostReprints() {
     <p role="status">{message}</p>
     {jobs.map((job) => {
       const historical = job.job_kind === 'PESAJE_HISTORICO_COPY';
-      const action = historical ? 'Imprimir comprobante' : 'Imprimir copias autorizadas';
+      const action = historical ? 'Reimprimir' : 'Imprimir copias autorizadas';
       return (
         <article key={job.copy_job_id}>
           <strong>{job.payload?.codigo_manga || job.source_label_id}</strong>

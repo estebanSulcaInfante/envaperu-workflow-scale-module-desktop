@@ -80,7 +80,7 @@ def _separator_segments(origin):
 
 def _is_union(unit):
     """Identify the UNION-* identity code used by the pilot and Central."""
-    return str(unit.get("codigo") or "").upper().startswith("UNION-")
+    return unit.get("es_union") is True or str(unit.get("codigo") or "").upper().startswith("UNION-")
 
 
 def render_sticker(unit, kind, media, output, *, strict_qr=False):

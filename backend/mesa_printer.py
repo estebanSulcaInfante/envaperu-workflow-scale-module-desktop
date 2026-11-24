@@ -9,6 +9,7 @@ no se reintenta automáticamente para evitar duplicados físicos.
 from __future__ import annotations
 
 import sqlite3
+import json
 
 from flask import Response, current_app, jsonify, request
 
@@ -143,7 +144,8 @@ def return_label_data(codigo: str):
     try:
         row = connection.execute(
             """
-            SELECT u.code AS codigo, u.label_id, u.piece AS pieza, u.color, r.net_kg AS neto
+            SELECT u.code AS codigo, u.label_id, u.piece AS pieza, u.color,
+                   u.origins_json, r.net_kg AS neto
             FROM units u LEFT JOIN receipts r ON r.code = u.code
             WHERE u.code = ?
             """,
@@ -152,6 +154,11 @@ def return_label_data(codigo: str):
         if row is None:
             return None
         value = {**dict(row), "zona": "Retorno de armado", "bruto": None, "tara": None}
+        try:
+            origins = json.loads(value.pop("origins_json") or "[]")
+        except (TypeError, ValueError):
+            origins = []
+        value["es_union"] = isinstance(origins, list) and len(origins) >= 2
         value["qr_value"] = compact_qr_value(value["label_id"])
         return value
     finally:

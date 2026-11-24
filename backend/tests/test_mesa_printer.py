@@ -1,5 +1,7 @@
 import sys
 import types
+import json
+import sqlite3
 
 import pytest
 
@@ -206,4 +208,26 @@ def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
     assert preview.status_code == 200
     assert tspl.status_code == 200
     assert productive_tspl_quoted(unit["qr_value"]).encode() in tspl.data
+
+
+def test_historical_mesa_union_identity_uses_origins_metadata(tmp_path):
+    app = create_app(tmp_path / "mesa-historical-union.sqlite3")
+    with sqlite3.connect(app.config["MESA_DB_PATH"]) as connection:
+        connection.execute(
+            """
+            INSERT INTO units
+                (code, label_id, piece, color, lot, status, origins_json, origin_key, created_at)
+            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+            """,
+            (
+                "MESA-001", "00000000-0000-4000-8000-000000000999",
+                "TAPA", "AZUL", None,
+                json.dumps(["OFDEMO-OT101-M001", "OFDEMO-OT101-M002"]),
+                "historical-mesa-001", "2026-11-24T00:00:00Z",
+            ),
+        )
+    response = app.test_client().get("/api/mesa/retornos/etiquetas/MESA-001.svg")
+    assert response.status_code == 200
+    assert "UNIÓN DE MANGAS" in response.get_data(as_text=True)
+    assert "IDENTIDAD DE MANGA" not in response.get_data(as_text=True)
 

@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from mesa_pilot import create_app
@@ -18,11 +20,48 @@ def inventory_state(client):
     return response.get_json()
 
 
+def test_floor_label_migration_preserves_zone_ids_and_history(tmp_path):
+    path = tmp_path / "legacy-zones.sqlite3"
+    create_app(path)
+    connection = sqlite3.connect(path)
+    for zone_id, name in (
+        ("Z-ALMACEN-ARMADO-4P", "Almacén de armado – 4.º piso"),
+        ("Z-ALMACEN-ARMADO-3P", "Almacén de armado – 3.er piso"),
+        ("Z-ALMACEN-LLANTAS-3P", "Almacén de llantas – 3.er piso"),
+    ):
+        connection.execute("UPDATE inv_zonas SET nombre = ? WHERE id = ?", (name, zone_id))
+    connection.execute(
+        "INSERT INTO inv_sesiones(id, zona_id, estado, clave, created_at) VALUES (?, ?, ?, ?, ?)",
+        ("legacy-session", "Z-ALMACEN-ARMADO-3P", "CERRADA", "legacy-key", "2026-11-01T00:00:00Z"),
+    )
+    connection.commit()
+    connection.close()
+
+    create_app(path)
+    connection = sqlite3.connect(path)
+    labels = dict(connection.execute("SELECT id, nombre FROM inv_zonas"))
+    history_zone = connection.execute(
+        "SELECT zona_id FROM inv_sesiones WHERE id = ?", ("legacy-session",)
+    ).fetchone()[0]
+    connection.close()
+
+    assert labels["Z-ALMACEN-ARMADO-3P"] == "Almacén de armado – 2.º piso"
+    assert labels["Z-ALMACEN-LLANTAS-3P"] == "Almacén de llantas – 2.º piso"
+    assert labels["Z-ALMACEN-ARMADO-4P"] == "Almacén de armado – 3.er piso"
+    assert history_zone == "Z-ALMACEN-ARMADO-3P"
+
+
 def test_state_exposes_four_zones_catalog_prelabels_and_fixtures(client):
     state = inventory_state(client)
 
     assert {zone["id"] for zone in state["zonas"]} == {
         "Z-ALMACEN-PIEZAS", "Z-ALMACEN-ARMADO-3P", "Z-ALMACEN-LLANTAS-3P", "Z-ALMACEN-ARMADO-4P",
+    }
+    assert {zone["nombre"] for zone in state["zonas"]} == {
+        "Almacén de piezas general",
+        "Almacén de armado – 2.º piso",
+        "Almacén de llantas – 2.º piso",
+        "Almacén de armado – 3.er piso",
     }
     assert {article["id"] for article in state["articulos"]} >= {
         "ART-TAPA-AZUL", "ART-ASA-BLANCA", "ART-CUERPO-ROJO",

@@ -22,9 +22,9 @@ from mesa_scale import ScaleCaptureError, consume_capture, validate_capture
 
 ZONES = (
     ("Z-ALMACEN-PIEZAS", "Almacén de piezas general"),
-    ("Z-ALMACEN-ARMADO-3P", "Almacén de armado – 3.er piso"),
-    ("Z-ALMACEN-LLANTAS-3P", "Almacén de llantas – 3.er piso"),
-    ("Z-ALMACEN-ARMADO-4P", "Almacén de armado – 4.º piso"),
+    ("Z-ALMACEN-ARMADO-3P", "Almacén de armado – 2.º piso"),
+    ("Z-ALMACEN-LLANTAS-3P", "Almacén de llantas – 2.º piso"),
+    ("Z-ALMACEN-ARMADO-4P", "Almacén de armado – 3.er piso"),
 )
 ARTICLES = (
     ("ART-TAPA-AZUL", "Tapa", "Azul"),
@@ -240,7 +240,13 @@ def _next_code(connection, prefix: str, table: str, column: str = "codigo") -> s
 
 
 def _ensure_catalog(connection):
-    connection.executemany("INSERT OR IGNORE INTO inv_zonas (id, nombre) VALUES (?, ?)", ZONES)
+    # Update the former third floor before reusing its name for the former fourth.
+    connection.executemany(
+        """INSERT INTO inv_zonas (id, nombre) VALUES (?, ?)
+           ON CONFLICT(id) DO UPDATE SET nombre = excluded.nombre
+           WHERE inv_zonas.nombre <> excluded.nombre""",
+        ZONES,
+    )
     connection.executemany(
         "INSERT OR IGNORE INTO inv_articulos (id, nombre, color) VALUES (?, ?, ?)", ARTICLES
     )

@@ -185,3 +185,111 @@ def test_qr_is_below_long_wrapped_content_with_four_module_quiet_gap():
 def test_central_sticker_without_qr_value_is_rejected():
     with pytest.raises(ValueError, match="qr_value"):
         render_sticker(UNIT, "identidad", "50x50", "tspl", strict_qr=True)
+
+
+@pytest.mark.parametrize("kind,origins", [
+    ("identidad", (24,)),
+    ("pesaje", (24, 464)),
+    ("retorno", (24, 464)),
+])
+def test_mesa_labels_use_the_same_dashed_frame_geometry_in_tspl_and_svg(kind, origins):
+    unit = UNIT if kind != "retorno" else {**UNIT, "neto": "2.125"}
+    job = render_sticker(unit, kind, "50x50", "tspl")
+    svg = ET.fromstring(render_sticker(unit, kind, "50x50", "svg"))
+
+    bars = [
+        tuple(map(int, re.match(r"BAR (\d+),(\d+),(\d+),(\d+)$", line).groups()))
+        for line in job.splitlines()
+        if line.startswith("BAR ")
+    ]
+    assert len(bars) == 68 * len(origins)
+    for copy_index, origin in enumerate(origins):
+        local = bars[copy_index * 68:(copy_index + 1) * 68]
+        assert local[0:4] == [
+            (origin + 1, 2, 16, 2),
+            (origin + 1, 397, 16, 2),
+            (origin + 25, 2, 16, 2),
+            (origin + 25, 397, 16, 2),
+        ]
+        assert local[34:38] == [
+            (origin + 1, 2, 2, 16),
+            (origin + 397, 2, 2, 16),
+            (origin + 1, 26, 2, 16),
+            (origin + 397, 26, 2, 16),
+        ]
+        assert local[-2:] == [
+            (origin + 1, 386, 2, 12),
+            (origin + 397, 386, 2, 12),
+        ]
+
+    frame_rects = [
+        rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect")
+        if rect.attrib.get("data-role") == "frame"
+    ]
+    svg_segments = [
+        (origin + int(rect.attrib["x"]), int(rect.attrib["y"]),
+         int(rect.attrib["width"]), int(rect.attrib["height"]))
+        for origin, group in zip(origins, svg.findall("{http://www.w3.org/2000/svg}g"))
+        for rect in group.findall("{http://www.w3.org/2000/svg}rect")
+        if rect.attrib.get("data-role") == "frame"
+    ]
+    assert len(frame_rects) == len(bars)
+    assert svg_segments == bars
+
+
+@pytest.mark.parametrize("kind", ["identidad", "pesaje", "retorno"])
+def test_dashed_frame_preserves_long_mesa_label_layout(kind):
+    long_unit = {
+        **UNIT,
+        "pieza": "A" * 27,
+        "color": "B" * 54,
+        "zona": "C" * 81,
+    }
+    if kind == "retorno":
+        long_unit = {**long_unit, "neto": "2.125"}
+
+    tspl = render_sticker(long_unit, kind, "50x50", "tspl")
+    svg = ET.fromstring(render_sticker(long_unit, kind, "50x50", "svg"))
+    assert tspl.count("QRCODE ") == (1 if kind == "identidad" else 2)
+    assert "C" * 27 in tspl
+    assert "C" * 27 in "".join(svg.itertext())
+
+
+def test_dashed_frame_preserves_eight_identity_and_seven_return_rows():
+    eight_rows = {
+        "codigo": "INV-ROWS",
+        "pieza": "A" * 27,
+        "color": "B" * 81,
+        "zona": "C" * 108,
+    }
+    seven_rows = {
+        **UNIT,
+        "pieza": "A" * 27,
+        "color": "B" * 54,
+        "zona": "C" * 81,
+        "neto": "2.125",
+    }
+    assert render_sticker(eight_rows, "identidad", "50x50", "tspl").count("QRCODE ") == 1
+    assert render_sticker(seven_rows, "retorno", "50x50", "tspl").count("QRCODE ") == 2
+
+
+@pytest.mark.parametrize("kind", ["identidad", "pesaje", "retorno"])
+def test_qr_keeps_four_module_reserve_before_lower_frame(kind):
+    unit = UNIT if kind != "retorno" else {**UNIT, "neto": "2.125"}
+    job = render_sticker(unit, kind, "50x50", "tspl")
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
+    qr.add_data(compact_qr_value(pilot_label_id("mesa-inventory", UNIT["codigo"])))
+    qr.make()
+    cell = 3 if len(compact_qr_value(pilot_label_id("mesa-inventory", UNIT["codigo"]))) > 32 else 4
+    qr_size = len(qr.get_matrix()) * cell
+    qr_lines = [line for line in job.splitlines() if line.startswith("QRCODE ")]
+    lower_frame_y = min(
+        int(match.group(2))
+        for line in job.splitlines()
+        if line.startswith("BAR ")
+        for match in [re.match(r"BAR (\d+),(\d+),(\d+),(\d+)$", line)]
+        if match is not None and int(match.group(2)) == 397
+    )
+    for qr_line in qr_lines:
+        qr_y = int(re.match(r"QRCODE (\d+),(\d+),", qr_line).group(2))
+        assert qr_y + qr_size + (4 * cell) <= lower_frame_y

@@ -18,6 +18,13 @@ PAPER_WIDTH_DOTS = 872  # 109 mm a 203 dpi
 LABEL_WIDTH_DOTS = 400  # 50 mm a 203 dpi
 LABEL_HEIGHT_DOTS = 400
 LABEL_ORIGINS = (24, 464)  # 3 mm de margen y separación de 5 mm
+FRAME_LEFT = 1
+FRAME_TOP = 2
+FRAME_RIGHT = 398
+FRAME_BOTTOM = 398
+FRAME_DASH_DOTS = 16  # aprox. 2 mm a 203 dpi
+FRAME_GAP_DOTS = 8  # aprox. 1 mm a 203 dpi
+FRAME_STROKE_DOTS = 2
 
 
 def _tspl_quoted(value):
@@ -31,6 +38,34 @@ def _tspl_quoted(value):
 
 def _safe_text(value):
     return " ".join(str(value).split()).replace('"', "'")
+
+
+def _frame_segments(origin):
+    """Return the dashed frame as filled BAR/rect segments.
+
+    The extents intentionally match Station 1's native BOX reference. Keeping
+    one segment list for TSPL and SVG prevents the preview from drifting from
+    the physical label.
+    """
+    left, right = origin + FRAME_LEFT, origin + FRAME_RIGHT
+    top, bottom = FRAME_TOP, FRAME_BOTTOM
+    horizontal_length = right - left
+    vertical_length = bottom - top
+    step = FRAME_DASH_DOTS + FRAME_GAP_DOTS
+    segments = []
+    for offset in range(0, horizontal_length, step):
+        dash = min(FRAME_DASH_DOTS, horizontal_length - offset)
+        segments.extend((
+            (left + offset, top, dash, FRAME_STROKE_DOTS),
+            (left + offset, bottom - FRAME_STROKE_DOTS + 1, dash, FRAME_STROKE_DOTS),
+        ))
+    for offset in range(0, vertical_length, step):
+        dash = min(FRAME_DASH_DOTS, vertical_length - offset)
+        segments.extend((
+            (left, top + offset, FRAME_STROKE_DOTS, dash),
+            (right - FRAME_STROKE_DOTS + 1, top + offset, FRAME_STROKE_DOTS, dash),
+        ))
+    return segments
 
 
 def render_sticker(unit, kind, media, output, *, strict_qr=False):
@@ -86,6 +121,18 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
         margin = origin + 34
         ink = LABEL_WIDTH_DOTS - 68
         svg_group = ET.SubElement(svg, "g", transform=f"translate({origin},0)")
+        for x, frame_y, width, height in _frame_segments(origin):
+            job.append(f"BAR {x},{frame_y},{width},{height}")
+            ET.SubElement(
+                svg_group,
+                "rect",
+                x=str(x - origin),
+                y=str(frame_y),
+                width=str(width),
+                height=str(height),
+                fill="black",
+                attrib={"data-role": "frame"},
+            )
 
         def line(x, y, value, scale=1):
             value = _safe_text(value)
@@ -110,7 +157,9 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
         # operational text above the QR for the TE200's physical reader.
         cell = 3 if len(qr_value) > 32 else 4
         size = len(matrix) * cell
-        qr_y = LABEL_HEIGHT_DOTS - size - (4 * cell)
+        # Keep four quiet modules between the QR matrix and the frame's inner
+        # lower edge; deriving this from the frame avoids a layout magic number.
+        qr_y = FRAME_BOTTOM - FRAME_STROKE_DOTS + 1 - size - (4 * cell)
         y = 78
         x = margin + (ink - size) // 2
         if len(code) * 12 > ink:

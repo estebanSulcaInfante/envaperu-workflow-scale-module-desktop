@@ -8,6 +8,10 @@ from mesa_printer import MesaPrinterService, PrinterEmissionUncertain, PrinterUn
 from qr_contract import compact_qr_value
 
 
+def productive_tspl_quoted(value):
+    return str(value or "").replace("\\", "\\\\").replace('"', '\\[\"]')
+
+
 class FakeWin32:
     PRINTER_ENUM_LOCAL = 2
     PRINTER_ENUM_CONNECTIONS = 4
@@ -170,7 +174,7 @@ def test_return_label_routes_use_central_qr_and_reject_missing_qr(tmp_path):
     assert preview.status_code == 200
     assert tspl.status_code == 200
     expected_qr = compact_qr_value("00000000-0000-4000-8000-000000000322")
-    assert expected_qr.replace('"', '\\"').encode() in tspl.data
+    assert productive_tspl_quoted(expected_qr).encode() in tspl.data
     assert printed.status_code == 202
 
     app.extensions["mesa_central"] = Central(False)
@@ -201,5 +205,5 @@ def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
 
     assert preview.status_code == 200
     assert tspl.status_code == 200
-    assert unit["qr_value"].replace('"', '\\"').encode() in tspl.data
+    assert productive_tspl_quoted(unit["qr_value"]).encode() in tspl.data
 

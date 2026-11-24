@@ -20,6 +20,15 @@ LABEL_HEIGHT_DOTS = 400
 LABEL_ORIGINS = (24, 464)  # 3 mm de margen y separación de 5 mm
 
 
+def _tspl_quoted(value):
+    return (
+        str(value or "")
+        .replace("\\", "\\\\")
+        # QRCODE data uses TSC's bracket escape for embedded double quotes.
+        .replace('"', '\\[\"]')
+    )
+
+
 def _safe_text(value):
     return " ".join(str(value).split()).replace('"', "'")
 
@@ -93,27 +102,17 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
 
         line(margin, 14, "ENVAPERU S.A.C.")
         line(margin, 40, {"identidad": "IDENTIDAD DE MANGA", "pesaje": "PESAJE DE INVENTARIO", "retorno": "RETORNO DE ARMADO"}[kind])
-        y = 78
         qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
         qr.add_data(qr_value)
         qr.make()
         matrix = qr.get_matrix()
-        # The compact v1 payload is longer than a human code. Keep the same
-        # physical QR area readable while leaving room for real names/zones.
+        # Keep a four-module quiet margin at the label foot while leaving all
+        # operational text above the QR for the TE200's physical reader.
         cell = 3 if len(qr_value) > 32 else 4
         size = len(matrix) * cell
+        qr_y = LABEL_HEIGHT_DOTS - size - (4 * cell)
+        y = 78
         x = margin + (ink - size) // 2
-        escaped_qr = qr_value.replace("\\", "\\\\").replace('"', '\\"')
-        job.append(f'QRCODE {x},{y},M,{cell},A,0,"{escaped_qr}"')
-        svg_x = x - origin
-        modules = "".join(
-            f"M{svg_x + col * cell} {y + row * cell}h{cell}v{cell}h-{cell}z"
-            for row, cells in enumerate(matrix)
-            for col, dark in enumerate(cells)
-            if dark
-        )
-        ET.SubElement(svg_group, "path", d=modules)
-        y += size + 4 * cell
         if len(code) * 12 > ink:
             raise ValueError("El código excede el ancho de la etiqueta")
         line(margin + (ink - len(code) * 12) // 2, y, code)
@@ -122,19 +121,30 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             if unit.get(field):
                 for part in textwrap.wrap(_safe_text(unit[field]), width=ink // 12):
                     line(margin, y, part)
-                    y += 24
+                    y += 20
         if kind == "pesaje":
             y += 4
             line(margin, y, f"Bruto {unit['bruto']} kg   Tara {unit['tara']} kg")
-            y += 24
+            y += 20
         if kind in {"pesaje", "retorno"}:
             y += 4
             net_label = f"Neto {unit['neto']} kg"
-            net_zoom = 2 if y + 40 <= 394 and len(net_label) * 24 <= ink else 1
+            net_zoom = 2 if y + 40 <= qr_y - (4 * cell) and len(net_label) * 24 <= ink else 1
             line(margin, y, net_label, net_zoom)
             y += 20 * net_zoom
-        if y > 394:
+        if y + (4 * cell) > qr_y:
             raise ValueError("El detalle excede el área imprimible de 50 × 50 mm")
+
+        escaped_qr = _tspl_quoted(qr_value)
+        job.append(f'QRCODE {x},{qr_y},M,{cell},A,0,"{escaped_qr}"')
+        svg_x = x - origin
+        modules = "".join(
+            f"M{svg_x + col * cell} {qr_y + row * cell}h{cell}v{cell}h-{cell}z"
+            for row, cells in enumerate(matrix)
+            for col, dark in enumerate(cells)
+            if dark
+        )
+        ET.SubElement(svg_group, "path", d=modules)
 
     for origin in LABEL_ORIGINS if two_up else (24,):
         render_copy(origin)

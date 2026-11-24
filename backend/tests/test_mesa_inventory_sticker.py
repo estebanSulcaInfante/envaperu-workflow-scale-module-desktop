@@ -14,6 +14,15 @@ UNIT = dict(codigo="INV-000123", pieza="Base de regadera", color="Lila sólido",
             zona="Almacén de armado – 3.er piso", bruto="9.300", tara="1.500", neto="7.800")
 
 
+def productive_tspl_quoted(value):
+    """Byte contract copied from productive scm_prelabel_service._tspl_quoted."""
+    return (
+        str(value or "")
+        .replace("\\", "\\\\")
+        .replace('"', '\\[\"]')
+    )
+
+
 @pytest.mark.parametrize("kind", ["identidad", "pesaje"])
 def test_job_and_preview_identify_the_same_manga(kind):
     media = "50x50"
@@ -22,12 +31,12 @@ def test_job_and_preview_identify_the_same_manga(kind):
     assert tspl.startswith("SIZE 109 mm, 50 mm\r\n")
     assert tspl.count("PRINT 1,1") == 1
     qr_value = compact_qr_value(pilot_label_id("mesa-inventory", UNIT["codigo"]))
-    assert re.search(r'^QRCODE .*' + re.escape(qr_value.replace('"', '\\"')) + r'"\r?$', tspl, re.M)
+    assert re.search(r'^QRCODE .*' + re.escape(productive_tspl_quoted(qr_value)) + r'"\r?$', tspl, re.M)
     assert svg.attrib["width"] == ("50mm" if kind == "identidad" else "109mm")
     assert svg.attrib["height"] == "50mm"
     expected_copies = 1 if kind == "identidad" else 2
     assert tspl.count('QRCODE ') == expected_copies
-    assert len(re.findall(r'^QRCODE .*' + re.escape(qr_value.replace('"', '\\"')) + r'"\r?$', tspl, re.M)) == expected_copies
+    assert len(re.findall(r'^QRCODE .*' + re.escape(productive_tspl_quoted(qr_value)) + r'"\r?$', tspl, re.M)) == expected_copies
     assert "INV-000123" in "".join(svg.itertext())
     assert ("7.800" in tspl) == (kind == "pesaje")
     assert ("7.800" in "".join(svg.itertext())) == (kind == "pesaje")
@@ -51,7 +60,7 @@ def test_prenumbered_identity_is_two_up_without_invented_measurements():
     assert preview.attrib["height"] == "50mm"
     assert job.count("QRCODE ") == 1
     qr_value = compact_qr_value(pilot_label_id("mesa-inventory", "INV-001"))
-    assert len(re.findall(r'^QRCODE .*' + re.escape(qr_value.replace('"', '\\"')) + r'"\r?$', job, re.M)) == 1
+    assert len(re.findall(r'^QRCODE .*' + re.escape(productive_tspl_quoted(qr_value)) + r'"\r?$', job, re.M)) == 1
     assert "Neto" not in job and " kg" not in job and "None" not in job
     for x, y in re.findall(r"^(?:TEXT|QRCODE) (\d+),(\d+)", job, re.M):
         assert 24 <= int(x) < 424 and 0 <= int(y) < 400
@@ -75,7 +84,8 @@ def test_operational_stickers_use_compact_central_qr_and_keep_human_code():
         assert qr_lines
         for line in qr_lines:
             escaped = line.rsplit(',"', 1)[1][:-1]
-            assert escaped.replace('\\"', '"').replace('\\\\', '\\') == qr_value
+            assert escaped == productive_tspl_quoted(qr_value)
+            assert '\\"' not in escaped
         assert all(f'"{UNIT["codigo"]}"' not in line for line in qr_lines)
         assert job.count(UNIT["codigo"]) >= 1
 
@@ -105,7 +115,71 @@ def test_svg_qr_matrix_roundtrips_to_the_same_contract_as_tspl():
         if dark
     }
     assert dark_cells == expected_cells
-    assert len(re.findall(r'^QRCODE .*' + re.escape(qr_value.replace('"', '\\"')) + r'"\r?$', job, re.M)) == 2
+    assert len(re.findall(r'^QRCODE .*' + re.escape(productive_tspl_quoted(qr_value)) + r'"\r?$', job, re.M)) == 2
+
+
+@pytest.mark.parametrize("kind", ["identidad", "pesaje", "retorno"])
+def test_all_sticker_kinds_use_productive_tspl_qr_bytes(kind):
+    unit = UNIT if kind != "retorno" else {**UNIT, "neto": "2.125"}
+    job = render_sticker(unit, kind, "50x50", "tspl")
+    qr_value = compact_qr_value(pilot_label_id("mesa-inventory", unit["codigo"]))
+    encoded = productive_tspl_quoted(qr_value)
+    qr_lines = [line for line in job.splitlines() if line.startswith("QRCODE ")]
+
+    assert len(qr_lines) == (1 if kind == "identidad" else 2)
+    assert all(line.endswith(f'"{encoded}"') for line in qr_lines)
+    # The old Python/JSON-style escaping produced invalid TE200 QR bytes.
+    assert all('\\"' not in line for line in qr_lines)
+    assert all('\\[\"]' in line for line in qr_lines)
+
+
+def test_fixed_te200_qr_bytes_match_productive_e1_contract_for_all_2up_classes():
+    qr_value = '{"label_id":"00000000-0000-4000-8000-000000000322","v":1}'
+    expected_qr_bytes = r'{\["]label_id\["]:\["]00000000-0000-4000-8000-000000000322\["],\["]v\["]:1}'
+    unit = {**UNIT, "qr_value": qr_value, "label_id": "00000000-0000-4000-8000-000000000322"}
+
+    for kind in ("identidad", "pesaje", "retorno"):
+        job = render_sticker(unit, kind, "50x50", "tspl")
+        qr_lines = [line for line in job.splitlines() if line.startswith("QRCODE ")]
+        assert len(qr_lines) == (1 if kind == "identidad" else 2)
+        assert expected_qr_bytes.encode("ascii") in job.encode("ascii")
+        assert all(line.endswith(f'"{expected_qr_bytes}"') for line in qr_lines)
+
+
+def test_qr_is_below_long_wrapped_content_with_four_module_quiet_gap():
+    unit = {
+        **UNIT,
+        "pieza": "Pieza de polipropileno reforzado color crema",
+        "color": "Azul ultramarino perlado mate",
+        "zona": "Almacén de armado - tercer piso, pasillo norte",
+    }
+
+    for kind in ("identidad", "pesaje", "retorno"):
+        job = render_sticker(unit, kind, "50x50", "tspl")
+        qr_lines = [line for line in job.splitlines() if line.startswith("QRCODE ")]
+        text_lines = [line for line in job.splitlines() if line.startswith("TEXT ")]
+        assert len(qr_lines) == (1 if kind == "identidad" else 2)
+        for qr_line in qr_lines:
+            match = re.match(r"QRCODE (\d+),(\d+),M,(\d+),", qr_line)
+            assert match is not None
+            qr_x, qr_y, cell = map(int, match.groups())
+            copy_text_end = [
+                int(text_match.group(2)) + (20 * int(text_match.group(3)))
+                for text_line in text_lines
+                for text_match in [re.match(r"TEXT (\d+),(\d+),\"2\",0,(\d+),(\d+),", text_line)]
+                if text_match is not None
+                if qr_x - 400 < int(text_match.group(1)) < qr_x + 400
+            ]
+            assert copy_text_end
+            assert max(copy_text_end) + (4 * cell) <= qr_y
+
+        svg = ET.fromstring(render_sticker(unit, kind, "50x50", "svg"))
+        paths = svg.findall("{http://www.w3.org/2000/svg}g/{http://www.w3.org/2000/svg}path")
+        assert len(paths) == len(qr_lines)
+        for path in paths:
+            y_values = [int(match.group(2)) for match in re.finditer(r"M(\d+) (\d+)", path.attrib["d"])]
+            assert y_values
+            assert min(y_values) == int(re.match(r"QRCODE \d+,(\d+),", qr_lines[paths.index(path)]).group(1))
 
 
 def test_central_sticker_without_qr_value_is_rejected():

@@ -68,6 +68,21 @@ def _frame_segments(origin):
     return segments
 
 
+def _separator_segments(origin):
+    """Return one interior dashed rule separating identity from details."""
+    left, right = origin + 10, origin + LABEL_WIDTH_DOTS - 10
+    step = FRAME_DASH_DOTS + FRAME_GAP_DOTS
+    return [
+        (left + offset, 68, min(FRAME_DASH_DOTS, right - left - offset), FRAME_STROKE_DOTS)
+        for offset in range(0, right - left, step)
+    ]
+
+
+def _is_union(unit):
+    """Identify the UNION-* identity code used by the pilot and Central."""
+    return str(unit.get("codigo") or "").upper().startswith("UNION-")
+
+
 def render_sticker(unit, kind, media, output, *, strict_qr=False):
     """Renderiza una identidad en 2up horizontal.
 
@@ -133,6 +148,18 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
                 fill="black",
                 attrib={"data-role": "frame"},
             )
+        for x, separator_y, width, height in _separator_segments(origin):
+            job.append(f"BAR {x},{separator_y},{width},{height}")
+            ET.SubElement(
+                svg_group,
+                "rect",
+                x=str(x - origin),
+                y=str(separator_y),
+                width=str(width),
+                height=str(height),
+                fill="black",
+                attrib={"data-role": "separator"},
+            )
 
         def line(x, y, value, scale=1):
             value = _safe_text(value)
@@ -147,8 +174,12 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             )
             item.text = value
 
-        line(margin, 14, "ENVAPERU S.A.C.")
-        line(margin, 40, {"identidad": "IDENTIDAD DE MANGA", "pesaje": "PESAJE DE INVENTARIO", "retorno": "RETORNO DE ARMADO"}[kind])
+        title = "UNIÓN DE MANGAS" if kind == "identidad" and _is_union(unit) else {
+            "identidad": "IDENTIDAD DE MANGA",
+            "pesaje": "PESAJE DE INVENTARIO",
+            "retorno": "RETORNO DE ARMADO",
+        }[kind]
+        line(margin, 40, title)
         qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
         qr.add_data(qr_value)
         qr.make()
@@ -160,7 +191,7 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
         # Keep four quiet modules between the QR matrix and the frame's inner
         # lower edge; deriving this from the frame avoids a layout magic number.
         qr_y = FRAME_BOTTOM - FRAME_STROKE_DOTS + 1 - size - (4 * cell)
-        y = 78
+        y = 72
         x = margin + (ink - size) // 2
         if len(code) * 12 > ink:
             raise ValueError("El código excede el ancho de la etiqueta")

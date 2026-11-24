@@ -52,6 +52,45 @@ def test_unweighed_and_unknown_media_or_code():
     assert not re.search(r'^PRINT 5', tspl, re.M)
 
 
+@pytest.mark.parametrize("kind", ["identidad", "pesaje", "retorno"])
+def test_mesa_stickers_have_no_company_brand_and_a_dashed_content_separator(kind):
+    unit = UNIT if kind != "retorno" else {**UNIT, "neto": "2.125"}
+    tspl = render_sticker(unit, kind, "50x50", "tspl")
+    svg = ET.fromstring(render_sticker(unit, kind, "50x50", "svg"))
+
+    assert "ENVAPERU S.A.C." not in tspl
+    assert "ENVAPERU S.A.C." not in "".join(svg.itertext())
+    separator_bars = [
+        tuple(map(int, re.match(r"BAR (\d+),(\d+),(\d+),(\d+)$", line).groups()))
+        for line in tspl.splitlines()
+        if line.startswith("BAR ") and int(line.split(",")[1]) == 68
+    ]
+    expected_copies = 1 if kind == "identidad" else 2
+    assert len(separator_bars) == 16 * expected_copies
+    assert all(height == 2 for _, _, _, height in separator_bars)
+    separator_rects = [
+        rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect")
+        if rect.attrib.get("data-role") == "separator"
+    ]
+    assert len(separator_rects) == len(separator_bars)
+
+
+def test_union_identity_uses_union_title():
+    unit = {**UNIT, "codigo": "UNION-001"}
+    tspl = render_sticker(unit, "identidad", "50x50", "tspl")
+    svg = render_sticker(unit, "identidad", "50x50", "svg")
+    assert "UNIÓN DE MANGAS" in tspl
+    assert "IDENTIDAD DE MANGA" not in tspl
+    assert "UNIÓN DE MANGAS" in svg
+
+
+def test_union_return_keeps_return_title():
+    unit = {**UNIT, "codigo": "UNION-001", "neto": "2.125"}
+    tspl = render_sticker(unit, "retorno", "50x50", "tspl")
+    assert "RETORNO DE ARMADO" in tspl
+    assert "UNIÓN DE MANGAS" not in tspl
+
+
 def test_prenumbered_identity_is_two_up_without_invented_measurements():
     job = render_sticker({"codigo": "INV-001"}, "identidad", "50x50", "tspl")
     preview = ET.fromstring(render_sticker({"codigo": "INV-001"}, "identidad", "50x50", "svg"))
@@ -202,9 +241,10 @@ def test_mesa_labels_use_the_same_dashed_frame_geometry_in_tspl_and_svg(kind, or
         for line in job.splitlines()
         if line.startswith("BAR ")
     ]
-    assert len(bars) == 68 * len(origins)
+    frame_bars = [bar for bar in bars if bar[1] != 68]
+    assert len(bars) == 84 * len(origins)
     for copy_index, origin in enumerate(origins):
-        local = bars[copy_index * 68:(copy_index + 1) * 68]
+        local = bars[copy_index * 84:copy_index * 84 + 68]
         assert local[0:4] == [
             (origin + 1, 2, 16, 2),
             (origin + 1, 397, 16, 2),
@@ -233,8 +273,13 @@ def test_mesa_labels_use_the_same_dashed_frame_geometry_in_tspl_and_svg(kind, or
         for rect in group.findall("{http://www.w3.org/2000/svg}rect")
         if rect.attrib.get("data-role") == "frame"
     ]
-    assert len(frame_rects) == len(bars)
-    assert svg_segments == bars
+    assert len(frame_rects) == 68 * len(origins)
+    separator_rects = [
+        rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect")
+        if rect.attrib.get("data-role") == "separator"
+    ]
+    assert len(separator_rects) == 16 * len(origins)
+    assert svg_segments == frame_bars
 
 
 @pytest.mark.parametrize("kind", ["identidad", "pesaje", "retorno"])

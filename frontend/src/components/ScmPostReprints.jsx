@@ -30,21 +30,28 @@ export default function ScmPostReprints() {
   });
   return <section aria-label="Copias POSTPESAJE" className="scm-post-reprints">
     <h2>Reimpresiones de tickets pesados</h2>
-    <p>Copias confirmadas en Central. Conservan el pesaje y la preetiqueta originales.</p>
+    <p>Trabajos de impresión autorizados en el SCM.</p>
     <button type="button" className="btn" disabled={busy} onClick={load}>Consultar copias autorizadas</button>{' '}
     <button type="button" className="btn" disabled={busy} onClick={() => run(async () => {
       await scmPostReprintsApi.sync();
       setMessage('Evidencia sincronizada. No se enviaron etiquetas a la impresora.');
     })}>Sincronizar evidencia</button>
     <p role="status">{message}</p>
-    {jobs.map((job) => <article key={job.copy_job_id}>
-      <strong>{job.payload?.codigo_manga || job.source_label_id}</strong>
-      <p>{job.copias} copia(s) · {Math.ceil(job.copias / 2)} soporte(s). El último espacio puede quedar vacío.</p>
-      <button type="button" className="btn btn-primary"
-        disabled={busy || Boolean(results[job.copy_job_id]) || !['PENDING', 'PENDIENTE'].includes(job.estado || job.state)}
-        onClick={() => print(job.copy_job_id)}>
-        {results[job.copy_job_id] ? 'Envío registrado; revisar estado' : 'Imprimir copias autorizadas'}
-      </button>
-    </article>)}
+    {jobs.map((job) => {
+      const historical = job.job_kind === 'PESAJE_HISTORICO_COPY';
+      const action = historical ? 'Imprimir comprobante' : 'Imprimir copias autorizadas';
+      return (
+        <article key={job.copy_job_id}>
+          <strong>{job.payload?.codigo_manga || job.source_label_id}</strong>
+          {historical && <p>Comprobante de pesaje final regularizado</p>}
+          <p>{job.copias} copia(s) · {Math.ceil(job.copias / 2)} soporte(s). El último espacio puede quedar vacío.</p>
+          <button type="button" className="btn btn-primary"
+            disabled={busy || Boolean(results[job.copy_job_id]) || !['PENDING', 'PENDIENTE'].includes(job.estado || job.state)}
+            onClick={() => print(job.copy_job_id)}>
+            {results[job.copy_job_id] ? 'Envío registrado; revisar estado' : action}
+          </button>
+        </article>
+      );
+    })}
   </section>;
 }

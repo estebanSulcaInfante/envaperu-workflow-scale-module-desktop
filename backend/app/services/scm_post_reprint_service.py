@@ -11,27 +11,38 @@ from sqlalchemy.exc import IntegrityError
 from app import db
 from app.models.scm_post_reprint import ScmPostReprintJournal, ScmPostReprintEvent
 from app.services.scm_prelabel_service import ScmPrelabelService, _station_timezone
+from app.services.scm_regularized_print_layout import regularized_weight_column
 from app.services.printer_service import get_printer_service
 from app.services.central_api_client import CentralApiError
 
 
 class PostReprintRenderer:
     VERSION = 'POSTPESAJE_COPY_TSPL_1'
+    REGULARIZED_VERSION = 'PESAJE_HISTORICO_COPY_TSPL_1'
 
     def render(self, job):
-        if job.get('job_kind') != 'POSTPESAJE_COPY' or job.get('renderer_version') != self.VERSION:
+        historical = job.get('job_kind') == 'PESAJE_HISTORICO_COPY'
+        expected_kind = 'PESAJE_HISTORICO_COPY' if historical else 'POSTPESAJE_COPY'
+        expected_renderer = self.REGULARIZED_VERSION if historical else self.VERSION
+        if job.get('job_kind') != expected_kind or job.get('renderer_version') != expected_renderer:
             raise ValueError('Contrato de copia no compatible')
         payload = job.get('payload') or {}
         canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'), default=str)
         if hashlib.sha256(canonical.encode('utf-8')).hexdigest() != job.get('payload_hash'):
             raise ValueError('Hash de fuente no coincide')
-        for key in ('copy_job_id', 'source_label_id', 'source_pesaje_id'):
+        sources = ('source_historical_manga_id',) if historical else ('source_label_id', 'source_pesaje_id')
+        for key in ('copy_job_id', *sources):
             UUID(str(job.get(key)))
+        if historical and (
+            payload.get('source_historical_manga_id') != job['source_historical_manga_id']
+            or (payload.get('template') or {}).get('version') != self.REGULARIZED_VERSION
+        ):
+            raise ValueError('La identidad o plantilla histórica no coincide')
         if re.search(r'[\x00-\x1f\x7f]', ''.join(self._strings(payload))):
             raise ValueError('La fuente contiene controles no imprimibles')
-        if payload.get('document_type') != 'POSTPESAJE' or payload.get('qr'):
+        if not historical and (payload.get('document_type') != 'POSTPESAJE' or payload.get('qr')):
             raise ValueError('Solo se admiten comprobantes POSTPESAJE sin QR nuevo')
-        if (payload.get('template') or {}).get('version') != 'POSTPESAJE_TSPL_5':
+        if not historical and (payload.get('template') or {}).get('version') != 'POSTPESAJE_TSPL_5':
             raise ValueError('Plantilla fuente no compatible; requiere revision')
         copies = job.get('copias')
         if isinstance(copies, bool) or not isinstance(copies, int) or copies < 1:
@@ -48,8 +59,13 @@ class PostReprintRenderer:
             columns = []
             for slot in range(min(2, copies-offset)):
                 x = renderer.LEFT_X if slot == 0 else renderer.RIGHT_X
-                pages.append(renderer._column(x, label, stamp))
-                columns.append(renderer._svg_column(x, label, stamp))
+                if historical:
+                    tspl_column, svg_column = regularized_weight_column(x, payload)
+                else:
+                    tspl_column = renderer._column(x, label, stamp)
+                    svg_column = renderer._svg_column(x, label, stamp)
+                pages.append(tspl_column)
+                columns.append(svg_column)
             pages.append('PRINT 1,1')
             sheets.append(f'<g transform="translate(0,{offset//2*400})">' + ''.join(columns) + '</g>')
         tspl = '\n'.join(['SIZE 109 mm, 50 mm', 'GAP 3 mm, 0 mm', 'SET REFERENCE 0,0',
@@ -186,7 +202,7 @@ class PostReprintService:
                 emission, result = {'error': str(exc)[:500]}, 'UNCERTAIN'
             evidence = {**emission, 'attempt_id': row.attempt_id, 'result': result,
                         'rendered_payload_hash': hashlib.sha256(tspl.encode()).hexdigest(),
-                        'renderer_version': PostReprintRenderer.VERSION,
+                        'renderer_version': job['renderer_version'],
                         'printer_name': getattr(printer, 'printer_name', None)}
         row.state = evidence['result']
         if render_rejected:

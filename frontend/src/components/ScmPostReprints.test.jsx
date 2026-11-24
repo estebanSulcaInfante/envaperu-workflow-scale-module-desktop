@@ -38,4 +38,19 @@ describe('POST copies queue', () => {
     await waitFor(() => expect(scmPostReprintsApi.sync).toHaveBeenCalledTimes(1));
     expect(scmPostReprintsApi.print).toHaveBeenCalledTimes(1);
   });
+
+  it('requires an explicit print action for a final regularized weighing', async () => {
+    scmPostReprintsApi.list.mockResolvedValue({ data: { jobs: [{
+      copy_job_id: 'historical-1', job_kind: 'PESAJE_HISTORICO_COPY', estado: 'PENDING',
+      copias: 2, payload: { codigo_manga: 'OF000154-OT570-M003' },
+    }] } });
+    scmPostReprintsApi.print.mockResolvedValue({ data: { result: 'ACCEPTED' } });
+    render(<ScmPostReprints />);
+    fireEvent.click(screen.getByText('Consultar copias autorizadas'));
+    await screen.findByText('Comprobante de pesaje final regularizado');
+    expect(scmPostReprintsApi.print).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir comprobante' }));
+    await screen.findByText(/Recepción física sin confirmar/);
+    expect(scmPostReprintsApi.print).toHaveBeenCalledWith('historical-1');
+  });
 });

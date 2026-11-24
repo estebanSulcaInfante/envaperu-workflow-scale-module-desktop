@@ -205,13 +205,19 @@ class CentralApiClient:
         )
 
     def list_post_reprint_jobs(self, station_id):
-        return self._request('GET', f'/api/integration/v1/stations/{station_id}/post-reprint-jobs',
+        path = f'/api/integration/v1/stations/{station_id}/post-reprint-jobs'
+        return self._request('GET', self._post_reprint_renderer_query(path),
                              operation='post_reprint_jobs')
 
     def claim_post_reprint_job(self, station_id, job_id, attempt_id):
-        return self._request('POST', f'/api/integration/v1/stations/{station_id}/post-reprint-jobs/{job_id}/claim',
+        path = f'/api/integration/v1/stations/{station_id}/post-reprint-jobs/{job_id}/claim'
+        return self._request('POST', self._post_reprint_renderer_query(path),
                              operation='post_reprint_claim', payload={'attempt_id': attempt_id},
                              idempotency_key=attempt_id)
+
+    @staticmethod
+    def _post_reprint_renderer_query(path):
+        return f'{path}?supported_renderer=PESAJE_HISTORICO_COPY_TSPL_1'
 
     def ack_post_reprint_job(self, station_id, job_id, evidence):
         return self._request('POST', f'/api/integration/v1/stations/{station_id}/post-reprint-jobs/{job_id}/ack',

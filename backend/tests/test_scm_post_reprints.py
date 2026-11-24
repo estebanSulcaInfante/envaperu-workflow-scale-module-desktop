@@ -102,6 +102,47 @@ def test_exact_copy_count_no_inherited_double(copies):
     assert 'QRCODE' not in tspl
 
 
+def test_historical_final_uses_dated_source_and_can_be_acknowledged(app):
+    item = job(copies=2)
+    historical_id = str(uuid4())
+    item.pop("source_label_id")
+    item.pop("source_pesaje_id")
+    item.update(
+        source_historical_manga_id=historical_id,
+        job_kind="PESAJE_HISTORICO_COPY",
+        renderer_version=PostReprintRenderer.REGULARIZED_VERSION,
+        payload={
+            "document_type": "PESAJE_HISTORICO",
+            "codigo_manga": "OF000154-OT570-M003",
+            "source_historical_manga_id": historical_id,
+            "template": {"version": PostReprintRenderer.REGULARIZED_VERSION},
+            "pieza_color": "SARTÉN COCINA ANITA TURQUESA PASTEL",
+            "fecha_local_pesaje": "2026-11-16",
+            "fecha_operativa": "2026-11-13",
+            "turno": "DIA",
+            "peso_neto_real_kg": "8.500",
+            "peso_bruto_kg": "8.500",
+            "tara_kg": "0.000",
+        },
+    )
+    item["payload_hash"] = hashlib.sha256(json.dumps(
+        item["payload"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+    tspl, svg = PostReprintRenderer().render(item)
+    for output in (tspl, svg):
+        assert output.count("OF000154-OT570-M003") == 2
+        assert output.count("F. PESAJE: 16/11/2026") == 2
+        assert output.count("F. OT: 13/11/2026") == 2
+        assert output.count("TARA 0,000 kg") == 2
+        assert "QRCODE" not in output
+    client, printer = Client(item), Printer()
+    service = PostReprintService(client=client, printer=printer)
+    service.execute(item["copy_job_id"])
+    service.execute(item["copy_job_id"])
+    assert printer.calls == [tspl]
+    assert client.acks[0]["renderer_version"] == PostReprintRenderer.REGULARIZED_VERSION
+
+
 def test_copy_renderer_uses_catalog_snapshot_identity_and_keeps_tspl_svg_in_sync():
     item = job(copies=3)
     item["payload"]["identidad_producto"] = versioned_identity("CATALOG_SNAPSHOT")

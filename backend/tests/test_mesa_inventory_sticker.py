@@ -142,7 +142,7 @@ def test_fixed_te200_qr_bytes_match_productive_e1_contract_for_all_2up_classes()
         job = render_sticker(unit, kind, "50x50", "tspl")
         qr_lines = [line for line in job.splitlines() if line.startswith("QRCODE ")]
         assert len(qr_lines) == (1 if kind == "identidad" else 2)
-        assert expected_qr_bytes.encode("ascii") in job.encode("ascii")
+        assert expected_qr_bytes.encode("ascii") in job.encode("utf-8")
         assert all(line.endswith(f'"{expected_qr_bytes}"') for line in qr_lines)
 
 

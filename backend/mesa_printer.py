@@ -215,6 +215,7 @@ def register_printer_routes(app):
 
     @app.get("/api/mesa/retornos/etiquetas/<codigo>.<output>")
     def return_label(codigo, output):
+        central = app.extensions.get("mesa_central")
         unit = return_label_data(codigo)
         if unit is None:
             return jsonify(error="Retorno no encontrado"), 404
@@ -233,6 +234,7 @@ def register_printer_routes(app):
     @app.post("/api/mesa/retornos/etiquetas/<codigo>/print")
     @app.post("/api/mesa/retornos/etiquetas/<codigo>/imprimir")
     def print_return_label(codigo):
+        central = app.extensions.get("mesa_central")
         unit = return_label_data(codigo)
         if unit is None:
             return jsonify(error="Retorno no encontrado"), 404

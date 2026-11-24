@@ -140,3 +140,66 @@ def test_central_missing_qr_value_is_rejected_before_spooler(tmp_path):
     assert "qr_value" in response.get_json()["error"]
     assert not any(call[0] == "write" for call in driver.calls if isinstance(call, tuple))
 
+
+def test_return_label_routes_use_central_qr_and_reject_missing_qr(tmp_path):
+    class Central:
+        def __init__(self, with_qr):
+            self.with_qr = with_qr
+
+        def label(self, code, area):
+            value = {
+                "codigo": code, "pieza": "Tapa", "color": "Azul",
+                "zona": "Retorno de armado", "neto": "2.125",
+            }
+            if self.with_qr:
+                value["label_id"] = "00000000-0000-4000-8000-000000000322"
+                value["qr_value"] = compact_qr_value(value["label_id"])
+            return value
+
+    app = create_app(tmp_path / "mesa-central-return.sqlite3")
+    app.extensions["mesa_central"] = Central(True)
+    app.extensions["mesa_printer_service"] = MesaPrinterService(FakeWin32())
+    client = app.test_client()
+    preview = client.get("/api/mesa/retornos/etiquetas/RET-CENTRAL.svg")
+    tspl = client.get("/api/mesa/retornos/etiquetas/RET-CENTRAL.tspl")
+    printed = client.post(
+        "/api/mesa/retornos/etiquetas/RET-CENTRAL/print",
+        json={"printer_name": "TSC-ESTACION-2"},
+    )
+
+    assert preview.status_code == 200
+    assert tspl.status_code == 200
+    expected_qr = compact_qr_value("00000000-0000-4000-8000-000000000322")
+    assert expected_qr.replace('"', '\\"').encode() in tspl.data
+    assert printed.status_code == 202
+
+    app.extensions["mesa_central"] = Central(False)
+    missing_preview = client.get("/api/mesa/retornos/etiquetas/RET-CENTRAL.svg")
+    missing_print = client.post(
+        "/api/mesa/retornos/etiquetas/RET-CENTRAL/print",
+        json={"printer_name": "TSC-ESTACION-2"},
+    )
+    assert missing_preview.status_code == 422
+    assert missing_print.status_code == 422
+    assert "qr_value" in missing_preview.get_json()["error"]
+    assert "qr_value" in missing_print.get_json()["error"]
+
+
+def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
+    app = create_app(tmp_path / "mesa-local-return.sqlite3")
+    client = app.test_client()
+    code = client.post(
+        "/api/mesa/unions", json={"codes": ["OFDEMO-OT101-M001", "OFDEMO-OT101-M002"]}
+    ).get_json()["code"]
+    client.post(
+        "/api/mesa/receive",
+        json={"code": code, "net_kg": "2.125", "request_id": "printer-return-local"},
+    )
+    unit = next(item for item in client.get("/api/mesa/state").get_json()["units"] if item["code"] == code)
+    preview = client.get(f"/api/mesa/retornos/etiquetas/{code}.svg")
+    tspl = client.get(f"/api/mesa/retornos/etiquetas/{code}.tspl")
+
+    assert preview.status_code == 200
+    assert tspl.status_code == 200
+    assert unit["qr_value"].replace('"', '\\"').encode() in tspl.data
+

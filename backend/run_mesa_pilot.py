@@ -65,6 +65,8 @@ def station_app(database, reader_address=None, scale_port=None, *, scale_unconfi
 
     @app.get("/api/mesa/inventario/etiquetas/<codigo>/<kind>.<output>")
     def label(codigo, kind, output):
+        if kind == "repesaje":
+            return {"error": "El repesaje solo se emite desde su snapshot repesaje_id"}, 404
         unit = central.label(codigo, "inventario") if central else label_data(codigo, db_path=app.config["MESA_DB_PATH"])
         if unit is None:
             return {"error": "Identidad no encontrada"}, 404

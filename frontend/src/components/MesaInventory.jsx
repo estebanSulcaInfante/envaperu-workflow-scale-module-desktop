@@ -8,6 +8,7 @@ import {
 } from '../services/mesaScale';
 
 const INVENTORY_API = '/api/mesa/inventario';
+const LAST_REWEIGH_STORAGE_KEY = 'mesa.inventario.ultimo.repesaje';
 const EMPTY_STATE = {
   zonas: [],
   articulos: [],
@@ -244,6 +245,88 @@ function LabelPreview({ code, kind }) {
   );
 }
 
+function ReweighLabelPreview({ repesajeId, codigo }) {
+  const svgUrl = `${INVENTORY_API}/repesajes/${encodeURIComponent(repesajeId)}/etiqueta.svg?formato=50x50`;
+  const tsplUrl = `${INVENTORY_API}/repesajes/${encodeURIComponent(repesajeId)}/etiqueta.tspl?formato=50x50`;
+  const printUrl = `${INVENTORY_API}/repesajes/${encodeURIComponent(repesajeId)}/etiqueta/print`;
+  const [printerStatus, setPrinterStatus] = useState(null);
+  const [printerName, setPrinterName] = useState('');
+  const [printState, setPrintState] = useState(null);
+  const [printerBusy, setPrinterBusy] = useState(false);
+  const [printKey, setPrintKey] = useState(() => newKey());
+
+  const loadPrinters = async () => {
+    setPrinterBusy(true);
+    try {
+      const response = await fetch('/api/mesa/printer/status');
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error || 'No se pudo consultar la cola Windows.');
+      setPrinterStatus(value);
+      setPrintState(null);
+    } catch (error) {
+      setPrintState({ type: 'error', text: `${error.message} Revise la conexión y reintente.` });
+    } finally {
+      setPrinterBusy(false);
+    }
+  };
+
+  const printPhysical = async () => {
+    if (!printerName) return;
+    setPrinterBusy(true);
+    try {
+      const response = await fetch(printUrl, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ printer_name: printerName, print_key: printKey }),
+      });
+      const value = await response.json();
+      if (!response.ok) {
+        const error = new Error(value.error || 'La impresora no aceptó el trabajo.');
+        error.safeToRetry = value.safe_to_retry !== false;
+        throw error;
+      }
+      setPrintState({ type: 'success', text: `2 copias enviadas a la cola Windows ${value.printer_name}.` });
+      setPrintKey(newKey());
+    } catch (error) {
+      setPrintState({
+        type: 'error',
+        text: `${error.message} ${error.safeToRetry === true ? 'El repesaje se conserva; reintente solo la impresión.' : 'Resultado de emisión desconocido; revise físicamente y no reintente el par.'}`,
+      });
+    } finally {
+      setPrinterBusy(false);
+    }
+  };
+
+  return (
+    <section className="mesa-inventory-label" aria-label={`Etiqueta del repesaje ${codigo}`}>
+      <div>
+        <span className="mesa-inventory-kicker">Snapshot de etiqueta · 50 × 50 mm · 2-up</span>
+        <strong>{codigo}</strong>
+        <div className="mesa-inventory-label-actions">
+          <a href={svgUrl} target="_blank" rel="noreferrer">Abrir sticker real</a>
+          <a href={tsplUrl} download={`${codigo}-repesaje.tspl`}>Descargar TSPL</a>
+        </div>
+        <div className="mesa-inventory-print-controls">
+          <button type="button" className="mesa-inventory-btn secondary" onClick={loadPrinters} disabled={printerBusy}>
+            {printerBusy ? 'Consultando…' : 'Seleccionar impresora Windows'}
+          </button>
+          {printerStatus && <>
+            <label htmlFor={`reweigh-printer-${repesajeId}`}>Cola Windows</label>
+            <select id={`reweigh-printer-${repesajeId}`} value={printerName} onChange={(event) => setPrinterName(event.target.value)}>
+              <option value="">Selecciona una cola</option>
+              {printerStatus.available.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <button type="button" className="mesa-inventory-btn primary" onClick={printPhysical} disabled={!printerName || printerBusy}>
+              Imprimir 2 copias
+            </button>
+          </>}
+          {printState && <p className={`mesa-inventory-print-feedback ${printState.type}`} role={printState.type === 'error' ? 'alert' : 'status'}>{printState.text}</p>}
+        </div>
+      </div>
+      <img src={svgUrl} alt={`Sticker real de repesaje ${codigo}`} />
+    </section>
+  );
+}
+
 function StateSummary({ state }) {
   const observed = new Set(state.sesiones.flatMap((session) => session.lecturas.map((reading) => reading.codigo)));
   return (
@@ -292,6 +375,19 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const [confirmationReason, setConfirmationReason] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [reweighCatalog, setReweighCatalog] = useState({ sesiones: [], zonas: [] });
+  const [reweighSessionId, setReweighSessionId] = useState('');
+  const [reweighZone, setReweighZone] = useState('');
+  const [reweighScanner, setReweighScanner] = useState('');
+  const [reweighCandidate, setReweighCandidate] = useState(null);
+  const [reweighGross, setReweighGross] = useState('');
+  const [reweighTare, setReweighTare] = useState('0');
+  const [reweighCapture, setReweighCapture] = useState(null);
+  const [reweighTareConfirmedForNt, setReweighTareConfirmedForNt] = useState(false);
+  const [reweighZoneConfirmed, setReweighZoneConfirmed] = useState(false);
+  const [reweighBusy, setReweighBusy] = useState(false);
+  const [reweighScaleBusy, setReweighScaleBusy] = useState(false);
+  const [reweighResult, setReweighResult] = useState(null);
   const [reviewCode, setReviewCode] = useState('');
   const [reviewSearch, setReviewSearch] = useState('');
   const [reviewChecks, setReviewChecks] = useState({
@@ -304,6 +400,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const [sessionFeedback, setSessionFeedback] = useState('');
   const isDesktop = !lanMode;
   const scanRef = useRef(null);
+  const reweighScanRef = useRef(null);
   const operationKeys = useRef(new Map());
   const { notices, notify, dismiss } = useMesaNotices();
 
@@ -342,6 +439,10 @@ export default function MesaInventory({ initialView = 'c66' }) {
     () => window.setTimeout(() => scanRef.current?.focus(), 0),
     [],
   );
+  const focusReweighScanner = useCallback(
+    () => window.setTimeout(() => reweighScanRef.current?.focus(), 0),
+    [],
+  );
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -378,6 +479,43 @@ export default function MesaInventory({ initialView = 'c66' }) {
       .catch(() => {});
     return () => { active = false; };
   }, [view]);
+  useEffect(() => {
+    if (view !== 'mesa') return undefined;
+    let active = true;
+    callInventory('/sesiones-repesaje')
+      .then((value) => {
+        if (active) setReweighCatalog({ sesiones: value.sesiones || [], zonas: value.zonas || [] });
+      })
+      .catch((error) => notify({ type: 'error', text: operationMessage(error, 'No se pudo cargar sesiones de repesaje.') }));
+    return () => { active = false; };
+  }, [view, notify]);
+  useEffect(() => {
+    if (view !== 'mesa') return undefined;
+    let active = true;
+    let repesajeId = '';
+    try {
+      repesajeId = sessionStorage.getItem(LAST_REWEIGH_STORAGE_KEY) || '';
+    } catch {
+      // El recibo visual es opcional si el navegador no permite almacenamiento.
+    }
+    if (!repesajeId) return undefined;
+    callInventory(`/repesajes/${encodeURIComponent(repesajeId)}/etiqueta`)
+      .then((snapshot) => {
+        if (active && snapshot?.codigo) setReweighResult({ ...snapshot, repesaje_id: repesajeId });
+        else if (active) {
+          try { sessionStorage.removeItem(LAST_REWEIGH_STORAGE_KEY); } catch { /* noop */ }
+        }
+      })
+      .catch(() => {
+        try { sessionStorage.removeItem(LAST_REWEIGH_STORAGE_KEY); } catch { /* noop */ }
+      });
+    return () => { active = false; };
+  }, [view]);
+  useEffect(() => {
+    if (view !== 'mesa' || !reweighSessionId || !reweighZone) return undefined;
+    focusReweighScanner();
+    return undefined;
+  }, [view, reweighSessionId, reweighZone, focusReweighScanner]);
   const selectedZoneName =
     state.zonas.find((item) => item.id === zone)?.nombre || zone || 'Sin zona';
   const net = useMemo(() => {
@@ -387,6 +525,13 @@ export default function MesaInventory({ initialView = 'c66' }) {
       ? brutoValue - tareValue
       : null;
   }, [gross, tare]);
+  const reweighNet = useMemo(() => {
+    const brutoValue = Number(String(reweighGross).replace(',', '.'));
+    const tareValue = Number(String(reweighTare).replace(',', '.'));
+    return Number.isFinite(brutoValue) && Number.isFinite(tareValue)
+      ? brutoValue - tareValue
+      : null;
+  }, [reweighGross, reweighTare]);
   const accuraMode = scaleStatus.modo === 'accura';
   const manualMode = scaleStatus.modo === 'manual';
   const scaleHasWeight = Boolean(parseWeight(scaleStatus.kg) && Number(String(scaleStatus.kg).replace(',', '.')) > 0);
@@ -410,6 +555,100 @@ export default function MesaInventory({ initialView = 'c66' }) {
     const query = reviewSearch.trim().toUpperCase();
     return !query || JSON.stringify(item).toUpperCase().includes(query);
   });
+
+  const scanReweighCandidate = async (event) => {
+    event?.preventDefault();
+    if (!reweighSessionId || !reweighZone || !reweighScanner.trim() || reweighBusy) return;
+    setReweighBusy(true);
+    setReweighResult(null);
+    if (reweighCandidate) clearKey(`repesaje-captura:${reweighCandidate.codigo}`);
+    setReweighGross('');
+    setReweighTare('0');
+    setReweighCapture(null);
+    setReweighTareConfirmedForNt(false);
+    setReweighZoneConfirmed(false);
+    try {
+      const candidate = await callInventory('/repesaje-candidato', {
+        method: 'POST',
+        body: { codigo: reweighScanner.trim(), sesion_id: reweighSessionId, zona: reweighZone },
+      });
+      setReweighCandidate(candidate);
+      setReweighScanner('');
+      setReweighZoneConfirmed((candidate.zona_anterior || candidate.zona) === reweighZone);
+      notify({ type: 'info', text: `${candidate.codigo} resuelta. Captura el peso estable para continuar.` });
+    } catch (error) {
+      notify({ type: 'error', text: operationMessage(error, 'No se pudo resolver el QR para repesaje.') });
+    } finally {
+      setReweighBusy(false);
+      focusReweighScanner();
+    }
+  };
+
+  const captureReweighWeight = async () => {
+    if (!reweighCandidate || reweighScaleBusy) return;
+    if (scaleStatus.base === 'NT' && !reweighTareConfirmedForNt) {
+      notify({ type: 'error', text: 'Confirme que la balanza está sin tara para usar esta lectura como peso bruto.' });
+      return;
+    }
+    setReweighScaleBusy(true);
+    try {
+      const capture = await captureMesaScale({
+        codigo: reweighCandidate.codigo,
+        operationId: keyFor(`repesaje-captura:${reweighCandidate.codigo}`),
+      });
+      if (!capture.kg || !parseWeight(capture.kg)) throw new Error('La balanza no entregó un peso estable.');
+      setReweighGross(capture.kg);
+      setReweighCapture({ source: 'accura', stable: true, scale_token: capture.token, base: capture.base, captured_at: capture.captured_at });
+      notify({ type: 'success', text: `Lectura Accura capturada · ${capture.kg} kg bruto.` });
+    } catch (error) {
+      notify({ type: 'error', text: scaleErrorMessage(error, 'No se pudo capturar el peso estable.') });
+    } finally {
+      setReweighScaleBusy(false);
+    }
+  };
+
+  const saveReweigh = async () => {
+    if (!reweighCandidate || !reweighSessionId || !reweighZone || !reweighGross || reweighNet === null || reweighNet <= 0 || reweighBusy) return;
+    if (accuraMode && !reweighCapture?.scale_token) return;
+    const candidateZone = reweighCandidate.zona_anterior || reweighCandidate.zona;
+    if (candidateZone !== reweighZone && !reweighZoneConfirmed) return;
+    const key = `repesaje:${reweighSessionId}:${reweighCandidate.codigo}:${reweighGross}:${reweighTare}`;
+    setReweighBusy(true);
+    try {
+      const capture = reweighCapture || { source: 'manual-demo', stable: true };
+      const previousZone = reweighCandidate.zona_anterior || reweighCandidate.zona;
+      const value = await callInventory('/repesajes', {
+        method: 'POST',
+        body: {
+          sesion_id: reweighSessionId,
+          codigo: reweighCandidate.codigo,
+          zona: reweighZone,
+          bruto: parseWeight(reweighGross),
+          tara: parseWeight(reweighTare) || '0.000',
+          clave: keyFor(key),
+          ...(capture.scale_token ? { scale_token: capture.scale_token } : {}),
+          ...(!capture.scale_token ? { captura: capture } : {}),
+          ...(capture.base === 'NT' && capture.scale_token && reweighTareConfirmedForNt ? { confirmar_sin_tara_indicador: true } : {}),
+          ...(previousZone !== reweighZone ? { confirmar_zona: true, zona_anterior: previousZone } : {}),
+        },
+      });
+      clearKey(key);
+      clearKey(`repesaje-captura:${reweighCandidate.codigo}`);
+      setReweighResult(value);
+      try { sessionStorage.setItem(LAST_REWEIGH_STORAGE_KEY, value.repesaje_id); } catch { /* noop */ }
+      setReweighCandidate(null);
+      setReweighGross('');
+      setReweighTare('0');
+      setReweighCapture(null);
+      setReweighTareConfirmedForNt(false);
+      focusReweighScanner();
+      notify({ type: 'success', text: 'Repesaje guardado · pendiente de aprobación en SCM' });
+    } catch (error) {
+      notify({ type: 'error', text: operationMessage(error, 'No se pudo guardar el repesaje. Reintente la misma captura.') });
+    } finally {
+      setReweighBusy(false);
+    }
+  };
 
   const createSession = async () => {
     if (!zone || sessionBusy) return;
@@ -1075,6 +1314,65 @@ export default function MesaInventory({ initialView = 'c66' }) {
     );
   };
 
+  const renderReweigh = () => {
+    const zoneName = reweighCatalog.zonas.find((item) => item.id === reweighZone)?.nombre || reweighZone;
+    const candidatePreviousZone = reweighCandidate?.zona_anterior || reweighCandidate?.zona;
+    const candidateZoneName = reweighCatalog.zonas.find((item) => item.id === candidatePreviousZone)?.nombre || candidatePreviousZone;
+    return (
+      <section className="mesa-inventory-panel mesa-inventory-reweigh" aria-label="Repesaje opcional de inventario">
+        <div className="mesa-inventory-panel-heading">
+          <div>
+            <h2>Repesaje opcional de inventario</h2>
+            <p>Elige el conteo y la habitación donde encontraste la manga. Puedes repesar stock sin registrarlo primero en C66; guardar e imprimir no ajustan stock.</p>
+          </div>
+        </div>
+        <div className="mesa-inventory-form-grid mesa-inventory-reweigh-context">
+          <label htmlFor="reweigh-session">Sesión abierta de conteo
+            <select id="reweigh-session" aria-label="Sesión abierta de conteo" value={reweighSessionId} onChange={(event) => { if (reweighCandidate) clearKey(`repesaje-captura:${reweighCandidate.codigo}`); setReweighSessionId(event.target.value); setReweighCandidate(null); setReweighGross(''); setReweighTare('0'); setReweighCapture(null); setReweighTareConfirmedForNt(false); setReweighZoneConfirmed(false); }}>
+              <option value="">Selecciona una sesión ABIERTA</option>
+              {reweighCatalog.sesiones.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
+            </select>
+          </label>
+          <label htmlFor="reweigh-zone">Zona del hallazgo
+            <select id="reweigh-zone" aria-label="Zona del hallazgo" value={reweighZone} onChange={(event) => { if (reweighCandidate) clearKey(`repesaje-captura:${reweighCandidate.codigo}`); setReweighZone(event.target.value); setReweighGross(''); setReweighTare('0'); setReweighCapture(null); setReweighTareConfirmedForNt(false); setReweighZoneConfirmed(false); }}>
+              <option value="">Selecciona la habitación</option>
+              {reweighCatalog.zonas.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
+            </select>
+          </label>
+        </div>
+        <form className="mesa-inventory-scan-form" onSubmit={scanReweighCandidate}>
+          <label htmlFor="reweigh-scan">Escanear QR o código para repesaje</label>
+          <div>
+            <input ref={reweighScanRef} id="reweigh-scan" aria-label="Escanear QR o código para repesaje" value={reweighScanner} onChange={(event) => setReweighScanner(event.target.value)} placeholder="QR JSON o código de manga" autoComplete="off" />
+            <button type="submit" className="mesa-inventory-btn primary" disabled={!reweighSessionId || !reweighZone || !reweighScanner.trim() || reweighBusy}>Resolver identidad</button>
+          </div>
+          <small>Escanea el sticker o escribe el código y pulsa Enter. No crea una lectura de C66.</small>
+        </form>
+        {reweighCandidate && (
+          <section className="mesa-inventory-reweigh-candidate" aria-label="Identidad resuelta para repesaje">
+            <div><strong>{reweighCandidate.codigo}</strong><span>{reweighCandidate.pieza} · {reweighCandidate.color}</span></div>
+            <div className="mesa-inventory-reweigh-comparison"><span>Neto previo<strong>{reweighCandidate.neto} kg</strong></span><span>Hallazgo<strong>{zoneName || 'Sin zona'}</strong></span></div>
+            {candidatePreviousZone !== reweighZone && <label className="mesa-inventory-check"><input type="checkbox" checked={reweighZoneConfirmed} onChange={(event) => setReweighZoneConfirmed(event.target.checked)} /> Confirmo cambio de zona desde {candidateZoneName || 'la zona registrada'}.</label>}
+            <div className="mesa-inventory-form-grid mesa-inventory-reweigh-weights">
+              <label htmlFor="reweigh-gross">Bruto del repesaje (kg)<input id="reweigh-gross" aria-label="Bruto del repesaje (kg)" inputMode="decimal" value={reweighGross} readOnly={accuraMode} onChange={(event) => setReweighGross(event.target.value)} placeholder="0,000" /></label>
+              <label htmlFor="reweigh-tare">Tara del repesaje (kg)<input id="reweigh-tare" aria-label="Tara del repesaje (kg)" inputMode="decimal" value={reweighTare} onChange={(event) => setReweighTare(event.target.value)} placeholder="0,000" /></label>
+            </div>
+            <p className="mesa-inventory-hint">Neto medido: <strong>{reweighNet !== null && reweighNet > 0 ? reweighNet.toFixed(3) : '—'} kg</strong>. {accuraMode ? 'Captura Accura estable requerida.' : 'Modo demo local: entrada manual explícita; sin ajuste de stock.'}</p>
+            {accuraMode && scaleStatus.base === 'NT' && <label className="mesa-inventory-check"><input type="checkbox" checked={reweighTareConfirmedForNt} onChange={(event) => setReweighTareConfirmedForNt(event.target.checked)} /> Confirmo que la balanza está sin tara; usaré esta lectura como peso bruto.</label>}
+            {accuraMode && <button type="button" className="mesa-inventory-btn secondary" onClick={captureReweighWeight} disabled={reweighScaleBusy || !scaleStatus.disponible}>{reweighScaleBusy ? 'Leyendo Accura…' : 'Leer bruto estable en Accura'}</button>}
+            <button type="button" className="mesa-inventory-btn primary" onClick={saveReweigh} disabled={reweighBusy || !reweighGross || reweighNet === null || reweighNet <= 0 || (accuraMode && !reweighCapture?.scale_token) || (reweighCapture?.base === 'NT' && !reweighTareConfirmedForNt) || (candidatePreviousZone !== reweighZone && !reweighZoneConfirmed)}>{reweighBusy ? 'Guardando…' : 'Guardar repesaje'}</button>
+          </section>
+        )}
+        {reweighResult && <section className="mesa-inventory-result" role="status">
+          <strong>Repesaje guardado · pendiente de aprobación en SCM</strong>
+          <span>{reweighResult.codigo} · bruto {reweighResult.bruto} kg · tara {reweighResult.tara} kg</span>
+          <div className="mesa-inventory-reweigh-comparison"><span>Neto previo<strong>{reweighResult.neto_anterior} kg</strong></span><span>Neto medido<strong>{reweighResult.neto} kg</strong></span><span>Diferencia<strong>{Number(reweighResult.diferencia) >= 0 ? '+' : ''}{reweighResult.diferencia} kg</strong></span></div>
+          <ReweighLabelPreview repesajeId={reweighResult.repesaje_id} codigo={reweighResult.codigo} />
+        </section>}
+      </section>
+    );
+  };
+
   const renderMesa = () => (
     <div className="mesa-inventory-columns">
       <section className="mesa-inventory-panel primary-panel">
@@ -1085,6 +1383,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
           </div>
           <span className={`mesa-inventory-scale ${accuraMode && scaleStatus.disponible ? 'ready' : ''}`}>⚖ {inventoryScaleLabel}</span>
         </div>
+        {renderReweigh()}
         <form className="mesa-inventory-scan-form" onSubmit={scanMesa}>
           <label htmlFor="mesa-inventory-scan">Escanear identidad</label>
           <div>
@@ -1095,7 +1394,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
               onChange={(event) => setScanner(event.target.value)}
               placeholder="MESA-..."
               autoComplete="off"
-              autoFocus
             />
             <button
               type="submit"

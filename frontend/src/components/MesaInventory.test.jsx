@@ -276,5 +276,99 @@ describe('MesaInventory', () => {
     const weighing = fetcher.mock.calls.find(([url]) => url.endsWith('/pesajes'));
     expect(JSON.parse(weighing[1].body)).toMatchObject({ scale_token: 'scale-nt-1', confirmar_sin_tara_indicador: true });
   });
+
+  it('permite repesaje opcional directo durante una sesión abierta sin lectura C66', async () => {
+    const candidate = {
+      codigo: 'C66-001',
+      pieza: 'TAPA',
+      color: 'AZUL',
+      zona: 'Z1',
+      neto: '1.500',
+      label_id: 'label-1',
+      qr_value: '{"v":1,"label_id":"label-1"}',
+    };
+    const fetcher = vi.fn((url, options) => {
+      if (url.endsWith('/estado')) return answer({ ...state, sesiones: [{ id: 'S1', zona: 'Z1', nombre: 'Conteo piezas · mañana', estado: 'ABIERTA', lecturas: [] }] });
+      if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo piezas · mañana' }], zonas: [{ id: 'Z1', nombre: 'C66' }, { id: 'Z2', nombre: 'Mesa' }] });
+      if (url.endsWith('/repesaje-candidato')) return answer(candidate);
+      if (url.endsWith('/repesajes')) return answer({ codigo: 'C66-001', sesion_id: 'S1', repesaje_id: 'R-1', bruto: '2.000', tara: '0.125', neto: '1.875', neto_anterior: '1.500', diferencia: '0.375' }, 201);
+      return answer({});
+    });
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    await screen.findByRole('heading', { name: 'Repesaje opcional de inventario' });
+    fireEvent.change(screen.getByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
+    fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
+    const scanner = screen.getByLabelText('Escanear QR o código para repesaje');
+    fireEvent.change(scanner, { target: { value: 'C66-001' } });
+    fireEvent.submit(scanner.closest('form'));
+    const candidatePanel = await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });
+    expect(candidatePanel.textContent).toContain('Neto previo1.500 kg');
+    fireEvent.change(screen.getByLabelText('Bruto del repesaje (kg)'), { target: { value: '2.000' } });
+    fireEvent.change(screen.getByLabelText('Tara del repesaje (kg)'), { target: { value: '0.125' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar repesaje' }));
+    expect((await screen.findAllByText('Repesaje guardado · pendiente de aprobación en SCM')).length).toBeGreaterThanOrEqual(1);
+    const request = fetcher.mock.calls.find(([url]) => url.endsWith('/repesajes'));
+    expect(JSON.parse(request[1].body)).toMatchObject({ sesion_id: 'S1', codigo: 'C66-001', zona: 'Z1', bruto: '2.000', tara: '0.125' });
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/lecturas'))).toBe(false);
+  });
+
+  it('mantiene bruto readonly y exige token Accura NT antes de guardar repesaje', async () => {
+    const fetcher = vi.fn((url, options) => {
+      if (url.endsWith('/estado')) return answer(state);
+      if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo' }], zonas: [{ id: 'Z1', nombre: 'C66' }] });
+      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'NT', kg: null, mensaje: 'ST' });
+      if (url === '/api/mesa/balanza/capturas') return answer({ kg: '2.000', scale_token: 'scale-reweigh-nt', base: 'NT' });
+      if (url.endsWith('/repesaje-candidato')) return answer({ codigo: 'C66-001', pieza: 'TAPA', color: 'AZUL', zona: 'Z1', zona_anterior: 'Z1', neto: '1.500' });
+      if (url.endsWith('/repesajes')) return answer({ codigo: 'C66-001', repesaje_id: 'R-NT', bruto: '2.000', tara: '0.100', neto: '1.900', neto_anterior: '1.500', diferencia: '0.400' }, 201);
+      return answer({});
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
+    fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
+    const scanner = screen.getByLabelText('Escanear QR o código para repesaje');
+    await waitFor(() => expect(document.activeElement).toBe(scanner));
+    fireEvent.change(scanner, { target: { value: 'C66-001' } });
+    fireEvent.submit(scanner.closest('form'));
+    await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });
+    const gross = screen.getByLabelText('Bruto del repesaje (kg)');
+    expect(gross.readOnly).toBe(true);
+    expect(screen.getByRole('button', { name: 'Guardar repesaje' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: /balanza está sin tara/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leer bruto estable en Accura' }));
+    await screen.findByText(/Lectura Accura capturada/);
+    fireEvent.change(screen.getByLabelText('Tara del repesaje (kg)'), { target: { value: '0.100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar repesaje' }));
+    const request = fetcher.mock.calls.find(([url]) => url.endsWith('/repesajes'));
+    expect(JSON.parse(request[1].body)).toMatchObject({ scale_token: 'scale-reweigh-nt', confirmar_sin_tara_indicador: true });
+  });
+
+  it('no invita a reimprimir cuando la emisión del par es incierta', async () => {
+    const fetcher = vi.fn((url, options) => {
+      if (url.endsWith('/estado')) return answer(state);
+      if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo' }], zonas: [{ id: 'Z1', nombre: 'C66' }] });
+      if (url.endsWith('/repesaje-candidato')) return answer({ codigo: 'C66-001', pieza: 'TAPA', color: 'AZUL', zona: 'Z1', zona_anterior: 'Z1', neto: '1.500' });
+      if (url.endsWith('/repesajes')) return answer({ codigo: 'C66-001', repesaje_id: 'R-PRINT', bruto: '2.000', tara: '0.100', neto: '1.900', neto_anterior: '1.500', diferencia: '0.400' }, 201);
+      if (url === '/api/mesa/printer/status') return answer({ available: ['TSC-ESTACION-2'], connected: true });
+      if (url.endsWith('/etiqueta/print')) return answer({ error: 'Emisión incierta', safe_to_retry: false }, 503);
+      return answer({});
+    });
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
+    fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
+    const scanner = screen.getByLabelText('Escanear QR o código para repesaje');
+    fireEvent.change(scanner, { target: { value: 'C66-001' } });
+    fireEvent.submit(scanner.closest('form'));
+    await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });
+    fireEvent.change(screen.getByLabelText('Bruto del repesaje (kg)'), { target: { value: '2.000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar repesaje' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Seleccionar impresora Windows' }));
+    fireEvent.change(await screen.findByLabelText('Cola Windows'), { target: { value: 'TSC-ESTACION-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir 2 copias' }));
+    await screen.findByRole('alert');
+    expect(screen.getByRole('alert').textContent).toContain('no reintente el par');
+  });
 });
 

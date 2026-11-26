@@ -73,13 +73,24 @@ class CentralStation:
     def label(self, code, area):
         return self.call("GET", "/" + area + "/etiqueta/" + quote(code, safe=""))[0]
 
+    def reweigh_label(self, repesaje_id):
+        return self.call(
+            "GET", "/inventario/repesajes/" + quote(str(repesaje_id), safe="") + "/etiqueta"
+        )[0]
+
 
 def _measurement_envelope(db, path, data, key):
     """Congela el envío antes de la red. Un reintento conserva lectura y clave."""
-    token = data.pop("scale_token", None)
+    capture_payload = data.get("captura") if isinstance(data.get("captura"), dict) else {}
+    token = (
+        data.pop("scale_token", None)
+        or capture_payload.get("scale_token")
+        or capture_payload.get("token")
+        or capture_payload.get("capture_token")
+    )
     if not token or not isinstance(token, str):
         raise CentralError("Captura el peso estable de la balanza.", 409)
-    code = data.get("codigo") if path.endswith("pesajes") else data.get("code")
+    code = data.get("codigo") if path.endswith(("pesajes", "repesajes")) else data.get("code")
     digest = hashlib.sha256(json.dumps([path, data, token], sort_keys=True).encode()).hexdigest()
     with closing(sqlite3.connect(db, timeout=8)) as conn, conn:
         conn.row_factory = sqlite3.Row
@@ -89,7 +100,7 @@ def _measurement_envelope(db, path, data, key):
             if previous["huella"] != digest:
                 raise CentralError("La operación pendiente corresponde a otra medición.", 409)
             return json.loads(previous["contenido"])
-        expected = data.get("bruto") if path.endswith("pesajes") else data.get("net_kg")
+        expected = data.get("bruto") if path.endswith(("pesajes", "repesajes")) else data.get("net_kg")
         try:
             if not Decimal(str(expected)).is_finite():
                 raise ValueError()
@@ -98,7 +109,7 @@ def _measurement_envelope(db, path, data, key):
             raise CentralError("La captura no corresponde al peso o ha caducado. Vuelve a pesar.", 409) from exc
         if path == "/receive" and capture["base"] != "NT":
             raise CentralError("El retorno requiere el neto de la balanza.", 409)
-        if path.endswith("pesajes") and capture["base"] == "NT" and data.get("confirmar_sin_tara_indicador") is not True and not (
+        if path.endswith(("pesajes", "repesajes")) and capture["base"] == "NT" and data.get("confirmar_sin_tara_indicador") is not True and not (
                 Decimal(str(data.get("tara", -1))) == 0 and data.get("confirmar_tara_cero") is True):
             raise CentralError("Confirma que la balanza está sin tarar.", 409)
         data["captura"] = {k: capture[k] for k in ("token", "codigo", "kg", "base", "captured_at")}
@@ -127,6 +138,10 @@ def bind_central(app, central):
         path = request.path.removeprefix("/api/mesa")
         if path.startswith(("/balanza", "/qr/", "/printer/", "/retornos/etiquetas/", "/inventario/etiquetas/")):
             return
+        if path.startswith("/inventario/repesajes/") and (
+            path.endswith((".svg", ".tspl", "/print", "/imprimir"))
+        ):
+            return
         if path not in {"/state", "/receive", "/unions"} and not path.startswith("/inventario/"):
             raise CentralError("Operación de estación desconocida.", 404)
         if request.method == "GET":
@@ -139,7 +154,7 @@ def bind_central(app, central):
             if path == "/unions":
                 supplied = json.dumps(sorted(data.get("codes", [])))
             key = uuid.uuid5(uuid.NAMESPACE_URL, path + "|" + str(supplied)) if supplied else uuid.uuid4()
-            if path in {"/receive", "/inventario/pesajes"}:
+            if path in {"/receive", "/inventario/pesajes", "/inventario/repesajes"}:
                 if not supplied:
                     raise CentralError("Falta la clave de confirmación.", 422)
                 data = _measurement_envelope(db, path, data, key)

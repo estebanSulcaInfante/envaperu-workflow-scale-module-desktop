@@ -136,6 +136,19 @@
 .mesa-inventory-result > span { font-size: 0.8rem; }
 .mesa-inventory-result .mesa-inventory-label { margin: 0.35rem 0 0; }
 .mesa-inventory-result .mesa-inventory-btn { justify-self: start; }
+.mesa-inventory-reweigh { grid-column: 1 / -1; margin-bottom: 1rem; border-color: #b7c9d8; }
+.mesa-inventory-reweigh .mesa-inventory-panel-heading { background: #f4f8fb; }
+.mesa-inventory-reweigh-context { padding-bottom: 0.6rem; }
+.mesa-inventory-reweigh-candidate { display: grid; gap: 0.8rem; margin: 0 1.1rem 1rem; padding: 0.9rem; border: 2px solid #236f3a; border-radius: 8px; background: var(--inventory-green-soft); }
+.mesa-inventory-reweigh-candidate > div:first-child { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
+.mesa-inventory-reweigh-candidate > div:first-child strong { font-family: "Courier New", ui-monospace, monospace; }
+.mesa-inventory-reweigh-candidate > div:first-child span { color: #245a36; font-size: 0.8rem; font-weight: 700; }
+.mesa-inventory-reweigh-comparison { display: flex; flex-wrap: wrap; gap: 0.8rem; }
+.mesa-inventory-reweigh-comparison span { display: grid; gap: 0.15rem; min-width: 8rem; color: var(--inventory-muted); font-size: 0.72rem; font-weight: 800; }
+.mesa-inventory-reweigh-comparison strong { color: var(--inventory-blue-dark); font-size: 1rem; font-variant-numeric: tabular-nums; }
+.mesa-inventory-reweigh-weights { padding: 0; }
+.mesa-inventory-reweigh-candidate .mesa-inventory-btn { justify-self: start; }
+.mesa-inventory-result .mesa-inventory-reweigh-comparison { margin: 0.15rem 0 0.25rem; }
 .mesa-inventory-reason { margin-top: 0.35rem; }
 .mesa-inventory-pc-only { color: #7a5310; font-size: 0.72rem; font-weight: 800; }
 .mesa-inventory-checks { display: grid; gap: 0.55rem; padding: 0.2rem 0; }

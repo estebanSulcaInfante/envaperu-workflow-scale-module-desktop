@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 import json
+from datetime import datetime, timezone
 
 from flask import Response, current_app, jsonify, request
 
@@ -133,6 +134,75 @@ def _db_path():
     return current_app.config["MESA_DB_PATH"]
 
 
+def _print_attempt_connection():
+    connection = sqlite3.connect(str(_db_path()), timeout=8)
+    connection.row_factory = sqlite3.Row
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS mesa_repesaje_prints (
+            attempt_key TEXT PRIMARY KEY,
+            repesaje_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            response_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    return connection
+
+
+def _reserve_reweigh_print(repesaje_id, attempt_key):
+    """Reserve one physical emission; STARTED is conservatively unknown."""
+    if not isinstance(attempt_key, str) or not attempt_key.strip():
+        raise ValueError("Falta print_key: cada intento de impresión debe identificarse explícitamente.")
+    attempt_key = attempt_key.strip()
+    connection = _print_attempt_connection()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM mesa_repesaje_prints WHERE attempt_key = ?", (attempt_key,)
+        ).fetchone()
+        now = datetime.now(timezone.utc).isoformat()
+        if row is not None:
+            if row["repesaje_id"] != str(repesaje_id):
+                raise ValueError("print_key ya pertenece a otro repesaje.")
+            if row["status"] == "QUEUED":
+                connection.commit()
+                return {"status": "QUEUED", "response": json.loads(row["response_json"] or "{}"), "replayed": True}
+            if row["status"] in {"STARTED", "UNKNOWN"}:
+                connection.commit()
+                return {"status": "UNKNOWN", "replayed": False}
+            connection.execute(
+                "UPDATE mesa_repesaje_prints SET status = 'STARTED', updated_at = ? WHERE attempt_key = ?",
+                (now, attempt_key),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO mesa_repesaje_prints (attempt_key, repesaje_id, status, created_at, updated_at) VALUES (?, ?, 'STARTED', ?, ?)",
+                (attempt_key, str(repesaje_id), now, now),
+            )
+        connection.commit()
+        return {"status": "STARTED", "attempt_key": attempt_key, "replayed": False}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _finish_reweigh_print(attempt_key, status, response=None):
+    connection = _print_attempt_connection()
+    try:
+        connection.execute(
+            "UPDATE mesa_repesaje_prints SET status = ?, response_json = ?, updated_at = ? WHERE attempt_key = ?",
+            (status, json.dumps(response or {}, ensure_ascii=False), datetime.now(timezone.utc).isoformat(), attempt_key),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def return_label_data(codigo: str):
     """Obtiene el retorno ya confirmado sin convertirlo en un pesaje nuevo."""
     central = current_app.extensions.get("mesa_central")
@@ -198,6 +268,8 @@ def register_printer_routes(app):
     @app.post("/api/mesa/inventario/etiquetas/<codigo>/<kind>/print")
     @app.post("/api/mesa/inventario/etiquetas/<codigo>/<kind>/imprimir")
     def print_inventory_label(codigo, kind):
+        if kind == "repesaje":
+            return jsonify(error="El repesaje solo se imprime desde su snapshot repesaje_id"), 404
         central = app.extensions.get("mesa_central")
         if central is not None:
             unit = central.label(codigo, "inventario")
@@ -218,6 +290,67 @@ def register_printer_routes(app):
         except (ValueError, PrinterUnavailable, PrinterEmissionUncertain) as error:
             if isinstance(error, ValueError):
                 return jsonify(error=str(error)), 422
+            return _error_response(error, preview)
+
+    @app.get("/api/mesa/inventario/repesajes/<repesaje_id>/etiqueta.<output>")
+    def reweigh_label_media(repesaje_id, output):
+        central = app.extensions.get("mesa_central")
+        if central is not None:
+            unit = central.reweigh_label(repesaje_id)
+        else:
+            from mesa_inventory import reweigh_label_data
+            unit = reweigh_label_data(repesaje_id, db_path=app.config["MESA_DB_PATH"])
+        if unit is None:
+            return jsonify(error="Repesaje no encontrado"), 404
+        try:
+            content = render_sticker(
+                unit, "repesaje", request.args.get("formato", "50x50"), output,
+                strict_qr=central is not None,
+            )
+        except ValueError as error:
+            return jsonify(error=str(error)), 422
+        if output == "svg":
+            return Response(content, mimetype="image/svg+xml", headers={"Cache-Control": "no-store"})
+        return Response(content.encode("utf-8"), mimetype="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{repesaje_id}-repesaje.tspl"', "Cache-Control": "no-store"})
+
+    @app.post("/api/mesa/inventario/repesajes/<repesaje_id>/etiqueta/print")
+    @app.post("/api/mesa/inventario/repesajes/<repesaje_id>/etiqueta/imprimir")
+    def print_reweigh_label(repesaje_id):
+        central = app.extensions.get("mesa_central")
+        if central is not None:
+            unit = central.reweigh_label(repesaje_id)
+        else:
+            from mesa_inventory import reweigh_label_data
+            unit = reweigh_label_data(repesaje_id, db_path=app.config["MESA_DB_PATH"])
+        if unit is None:
+            return jsonify(error="Repesaje no encontrado"), 404
+        payload = request.get_json(silent=True) or {}
+        preview = f"/api/mesa/inventario/repesajes/{repesaje_id}/etiqueta.svg?formato=50x50"
+        try:
+            tspl = render_sticker(
+                unit, "repesaje", "50x50", "tspl", strict_qr=central is not None,
+            )
+            reservation = _reserve_reweigh_print(repesaje_id, payload.get("print_key"))
+            if reservation["status"] == "QUEUED":
+                return jsonify(**reservation["response"], replayed=True), 202
+            if reservation["status"] == "UNKNOWN":
+                return jsonify(
+                    error="El intento anterior quedó con emisión desconocida. Revise físicamente; no reimprima con la misma intención.",
+                    code="EMISSION_UNCERTAIN", recoverable=True, safe_to_retry=False, preview_url=preview,
+                ), 503
+            attempt_key = reservation["attempt_key"]
+            result = _printer(app).print_tspl(tspl, payload.get("printer_name"))
+            response = {**result, "copies": 2, "repesaje_id": repesaje_id, "preview_url": preview}
+            _finish_reweigh_print(attempt_key, "QUEUED", response)
+            return jsonify(**response), 202
+        except (ValueError, PrinterUnavailable, PrinterEmissionUncertain) as error:
+            if isinstance(error, ValueError):
+                return jsonify(error=str(error)), 422
+            if "attempt_key" in locals() and isinstance(error, PrinterEmissionUncertain):
+                _finish_reweigh_print(attempt_key, "UNKNOWN")
+            elif "attempt_key" in locals() and isinstance(error, PrinterUnavailable):
+                _finish_reweigh_print(attempt_key, "RETRYABLE")
             return _error_response(error, preview)
 
     @app.get("/api/mesa/retornos/etiquetas/<codigo>.<output>")

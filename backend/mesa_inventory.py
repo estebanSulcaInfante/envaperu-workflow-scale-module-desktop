@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS inv_sesiones (
     created_at TEXT NOT NULL,
     closed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS inv_sesion_alcance (
+    sesion_id TEXT NOT NULL,
+    codigo TEXT NOT NULL,
+    articulo_id TEXT NOT NULL,
+    zona_id TEXT,
+    captured_at TEXT NOT NULL,
+    PRIMARY KEY (sesion_id, codigo)
+);
 CREATE TABLE IF NOT EXISTS inv_lecturas (
     sesion_id TEXT NOT NULL,
     codigo TEXT NOT NULL,
@@ -106,6 +114,25 @@ CREATE TABLE IF NOT EXISTS inv_pesajes (
     neto TEXT NOT NULL,
     clave TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inv_repesajes (
+    repesaje_id TEXT PRIMARY KEY,
+    codigo TEXT NOT NULL,
+    sesion_id TEXT NOT NULL,
+    zona_id TEXT NOT NULL,
+    bruto TEXT NOT NULL,
+    tara TEXT NOT NULL,
+    neto TEXT NOT NULL,
+    neto_anterior TEXT NOT NULL,
+    diferencia TEXT NOT NULL,
+    clave TEXT NOT NULL UNIQUE,
+    captura_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    turno TEXT NOT NULL DEFAULT 'SIN_TURNO',
+    pieza TEXT,
+    color TEXT,
+    label_id TEXT,
+    qr_value TEXT
 );
 CREATE TABLE IF NOT EXISTS inv_movimientos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -373,6 +400,12 @@ def _initialize_path(db_path):
             connection.execute("ALTER TABLE inv_mangas ADD COLUMN label_id TEXT")
         if "custodia_id" not in manga_columns:
             connection.execute("ALTER TABLE inv_mangas ADD COLUMN custodia_id TEXT")
+        repesaje_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(inv_repesajes)")
+        }
+        for column in ("pieza", "color", "label_id", "qr_value"):
+            if column not in repesaje_columns:
+                connection.execute(f"ALTER TABLE inv_repesajes ADD COLUMN {column} TEXT")
         prelabel_columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(inv_preetiquetas)")
         }
@@ -452,6 +485,64 @@ def _manga(connection, code):
             404,
         )
     return row
+
+
+def _resolve_code(connection, raw_value):
+    """Resuelve código humano o QR JSON sin crear una lectura C66."""
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        raise InventoryError("codigo o qr debe ser texto no vacío", 422)
+    raw = raw_value.strip()
+    code = raw.upper()
+    if raw.startswith("{"):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise InventoryError("QR inválido. Vuelva a escanear la etiqueta.", 422) from error
+        label_id = payload.get("label_id") if isinstance(payload, dict) and payload.get("v") == 1 else None
+        if not isinstance(label_id, str) or not label_id.strip():
+            raise InventoryError("QR inválido. Vuelva a escanear la etiqueta.", 422)
+        row = connection.execute(
+            "SELECT codigo FROM inv_mangas WHERE lower(label_id) = lower(?)",
+            (label_id.strip(),),
+        ).fetchone()
+        if row is None:
+            raise InventoryError("QR no reconocido. Revise la identidad antes de repesar.", 404)
+        code = row["codigo"]
+    return code
+
+
+def _reweigh_candidate(connection, raw_value):
+    code = _resolve_code(connection, raw_value)
+    manga = _manga(connection, code)
+    if manga["estado"] not in {"DISPONIBLE", "RECIBIDA"}:
+        raise InventoryError("La manga no está en stock disponible para repesaje.", 409)
+    article = _article(connection, manga["articulo_id"])
+    zone = _zone(connection, manga["zona_id"]) if manga["zona_id"] else None
+    return {
+        "codigo": manga["codigo"],
+        "pieza": article["nombre"],
+        "color": article["color"],
+        "zona": manga["zona_id"],
+        "zona_nombre": zone["nombre"] if zone else None,
+        "neto": manga["neto"],
+        "label_id": manga["label_id"],
+        "qr_value": compact_qr_value(manga["label_id"]),
+        "estado": manga["estado"],
+    }
+
+
+def _require_reweigh_scope(connection, session_id, code):
+    scope = connection.execute(
+        "SELECT 1 FROM inv_sesion_alcance WHERE sesion_id = ? AND codigo = ?",
+        (session_id, code),
+    ).fetchone()
+    if scope is None:
+        raise InventoryError(
+            "La manga no pertenece al corte de la sesión de conteo.",
+            409,
+            sesion_id=session_id,
+            codigo=code,
+        )
 
 
 def _state(connection):
@@ -554,6 +645,49 @@ def label_data(codigo: str, db_path=None):
         connection.close()
 
 
+def reweigh_label_data(repesaje_id: str, db_path=None):
+    """Devuelve el snapshot inmutable usado por la etiqueta de repesaje."""
+    app = current_app if db_path is None and has_app_context() else None
+    path = _app_path(app=app, db_path=db_path)
+    if path != ":memory:" and not Path(path).exists():
+        return None
+    connection = _connect_path(path)
+    try:
+        row = connection.execute(
+            """
+            SELECT r.repesaje_id, r.codigo, r.bruto, r.tara, r.neto,
+                   r.neto_anterior, r.diferencia, r.created_at, r.turno,
+                   r.label_id, r.qr_value, r.pieza, r.color
+              FROM inv_repesajes r
+             WHERE r.repesaje_id = ?
+            """,
+            (repesaje_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        value = dict(row)
+        # La etiqueta se sirve desde los hechos congelados al crear el
+        # repesaje; no depende de cambios posteriores en manga/artículo.
+        value["qr_value"] = value["qr_value"] or compact_qr_value(value["label_id"])
+        # The public snapshot deliberately exposes only the frozen label facts.
+        return {
+            "codigo": value["codigo"],
+            "pieza": value["pieza"],
+            "color": value["color"],
+            "bruto": value["bruto"],
+            "tara": value["tara"],
+            "neto": value["neto"],
+            "neto_anterior": value["neto_anterior"],
+            "diferencia": value["diferencia"],
+            "label_id": value["label_id"],
+            "qr_value": value["qr_value"],
+            "fecha": value["created_at"],
+            "turno": value["turno"],
+        }
+    finally:
+        connection.close()
+
+
 def register_inventory_routes(app):
     """Inicializa el sublibro y registra sus rutas en la fábrica de mesa."""
     if app.extensions.get("mesa_central") is None:
@@ -574,6 +708,155 @@ def register_inventory_routes(app):
     def inventory_status():
         return jsonify(_state(_db()))
 
+    @app.get(f"{BASE}/sesiones-repesaje")
+    def reweigh_sessions():
+        """Contrato pequeño que permite a la mesa elegir conteo y habitación."""
+        connection = _db()
+        sessions = [
+            {
+                "id": row["id"],
+                "nombre": row["nombre"] or f"Conteo de inventario · {row['id']}",
+            }
+            for row in connection.execute(
+                "SELECT id, NULL AS nombre FROM inv_sesiones WHERE estado = 'ABIERTA' ORDER BY created_at DESC"
+            )
+        ]
+        zones = [dict(row) for row in connection.execute("SELECT id, nombre FROM inv_zonas ORDER BY id")]
+        return jsonify(sesiones=sessions, zonas=zones)
+
+    @app.post(f"{BASE}/repesaje-candidato")
+    def reweigh_candidate():
+        payload = _payload()
+        connection = _db()
+        if set(payload) != {"codigo", "sesion_id", "zona"}:
+            raise InventoryError("La resolución requiere codigo, sesion_id y zona", 422)
+        session_id = _text(payload, "sesion_id")
+        zone_id = _text(payload, "zona")
+        session = connection.execute(
+            "SELECT estado FROM inv_sesiones WHERE id = ?", (session_id,)
+        ).fetchone()
+        if session is None:
+            raise InventoryError("No existe la sesión de conteo", 404)
+        if session["estado"] != "ABIERTA":
+            raise InventoryError("La sesión de conteo ya está cerrada", 409)
+        _zone(connection, zone_id)
+        candidate = _reweigh_candidate(connection, payload["codigo"])
+        _require_reweigh_scope(connection, session_id, candidate["codigo"])
+        candidate["zona_anterior"] = candidate.get("zona")
+        candidate["zona"] = zone_id
+        return jsonify(candidate)
+
+    @app.post(f"{BASE}/repesajes")
+    def create_reweigh():
+        payload = _payload()
+        session_id = _text(payload, "sesion_id")
+        raw_code = payload.get("codigo") or payload.get("qr")
+        zone_id = _text(payload, "zona")
+        clave = _text(payload, "clave")
+        bruto = _parse_grams(payload.get("bruto"), "bruto", positive=True)
+        tara = _parse_grams(payload.get("tara"), "tara", positive=False)
+        neto = _subtract_grams(bruto, tara)
+        capture = payload.get("captura")
+        if capture is not None and not isinstance(capture, dict):
+            raise InventoryError("captura debe ser un objeto", 422)
+        capture = dict(capture or {})
+        scale_token = (
+            payload.get("scale_token")
+            or capture.get("scale_token")
+            or capture.get("token")
+            or capture.get("capture_token")
+        )
+        connection = _db()
+        _begin(connection)
+        try:
+            code = _resolve_code(connection, raw_code)
+            fp = _fingerprint({
+                "sesion_id": session_id, "codigo": code, "zona": zone_id,
+                "bruto": bruto, "tara": tara, "captura": capture,
+            })
+            replay = _request_replay(connection, clave, "repesaje", fp)
+            if replay:
+                connection.commit()
+                return jsonify(replay[0]), replay[1]
+            session = connection.execute(
+                "SELECT estado FROM inv_sesiones WHERE id = ?", (session_id,)
+            ).fetchone()
+            if session is None:
+                raise InventoryError("No existe la sesión de conteo", 404)
+            if session["estado"] != "ABIERTA":
+                raise InventoryError("La sesión de conteo ya está cerrada", 409)
+            _zone(connection, zone_id)
+            manga = _manga(connection, code)
+            _require_reweigh_scope(connection, session_id, code)
+            if manga["estado"] not in {"DISPONIBLE", "RECIBIDA"}:
+                raise InventoryError("La manga no está en stock disponible para repesaje.", 409)
+            if manga["zona_id"] and manga["zona_id"] != zone_id:
+                confirmed_zone = payload.get("confirmar_zona") is True or payload.get("confirmar_cambio_zona") is True
+                supplied_previous = payload.get("zona_anterior")
+                if not confirmed_zone or (supplied_previous is not None and supplied_previous != manga["zona_id"]):
+                    anterior = _zone(connection, manga["zona_id"])["nombre"]
+                    actual = _zone(connection, zone_id)["nombre"]
+                    raise InventoryError(
+                        f"{code} figura en {anterior}. Confirme el hallazgo en {actual}.",
+                        409,
+                        zona_anterior=manga["zona_id"],
+                        zona_actual=zone_id,
+                    )
+            if scale_reader := current_app.extensions.get("mesa_scale_reader"):
+                if not isinstance(scale_token, str) or not scale_token.strip():
+                    raise InventoryError("El repesaje físico requiere una captura estable de balanza", 409)
+                try:
+                    validated = validate_capture(connection, scale_token.strip(), code, expected_kg=bruto)
+                except ScaleCaptureError as error:
+                    raise InventoryError(str(error), 409) from error
+                capture = {
+                    **capture,
+                    "scale_token": validated["token"],
+                    "codigo": validated["codigo"],
+                    "kg": validated["kg"],
+                    "base": validated["base"],
+                    "captured_at": validated["captured_at"],
+                }
+            previous = manga["neto"] or "0.000"
+            article = _article(connection, manga["articulo_id"])
+            label_id = manga["label_id"]
+            qr_value = compact_qr_value(label_id)
+            difference = format(Decimal(neto) - Decimal(previous), ".3f")
+            repesaje_id = str(uuid.uuid4())
+            created_at = _now()
+            connection.execute(
+                """
+                INSERT INTO inv_repesajes
+                    (repesaje_id, codigo, sesion_id, zona_id, bruto, tara, neto,
+                     neto_anterior, diferencia, clave, captura_json, created_at,
+                     turno, pieza, color, label_id, qr_value)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (repesaje_id, code, session_id, zone_id, bruto, tara, neto,
+                 previous, difference, clave, json.dumps(capture, ensure_ascii=False), created_at,
+                 "SIN_TURNO", article["nombre"], article["color"], label_id, qr_value),
+            )
+            response = {
+                "codigo": code, "sesion_id": session_id, "repesaje_id": repesaje_id,
+                "bruto": bruto, "tara": tara, "neto": neto,
+                "neto_anterior": previous, "diferencia": difference,
+            }
+            _save_request(connection, clave, "repesaje", response, 201, fp)
+            if scale_reader:
+                consume_capture(connection, scale_token.strip())
+            connection.commit()
+            return jsonify(response), 201
+        except Exception:
+            connection.rollback()
+            raise
+
+    @app.get(f"{BASE}/repesajes/<repesaje_id>/etiqueta")
+    def reweigh_label_snapshot(repesaje_id):
+        value = reweigh_label_data(repesaje_id, db_path=app.config["MESA_DB_PATH"])
+        if value is None:
+            return jsonify(error="Repesaje no encontrado"), 404
+        return jsonify(value)
+
     @app.post(f"{BASE}/sesiones")
     def open_session():
         payload = _payload()
@@ -592,6 +875,15 @@ def register_inventory_routes(app):
             connection.execute(
                 "INSERT INTO inv_sesiones (id, zona_id, estado, clave, created_at) VALUES (?, ?, 'ABIERTA', ?, ?)",
                 (session_id, zone_id, clave, _now()),
+            )
+            connection.execute(
+                """
+                INSERT INTO inv_sesion_alcance (sesion_id, codigo, articulo_id, zona_id, captured_at)
+                SELECT ?, codigo, articulo_id, zona_id, ?
+                  FROM inv_mangas
+                 WHERE estado IN ('DISPONIBLE', 'RECIBIDA')
+                """,
+                (session_id, _now()),
             )
             response = {"id": session_id}
             _save_request(connection, clave, "sesion", response, 201, fp)
@@ -1109,4 +1401,4 @@ def _subtract_grams(bruto: str, tara: str) -> str:
     return format(net, ".3f")
 
 
-__all__ = ["inventory_state", "label_data", "register_inventory_routes"]
+__all__ = ["inventory_state", "label_data", "reweigh_label_data", "register_inventory_routes"]

@@ -57,3 +57,34 @@ def test_station_review_bookmark_opens_scm_without_device_credentials(tmp_path):
     response = app.test_client().get("/inventario/revision")
     assert response.status_code == 302
     assert response.location == "https://envaperu-scm-dashboard.onrender.com/almacen/revision-faltantes"
+
+
+def test_reweigh_contract_is_forwarded_with_server_attested_capture(tmp_path):
+    station = Central()
+    reader = MesaScaleReader("TEST")
+    app = create_app(tmp_path / "reweigh-central.sqlite3", scale_reader=reader, central=station)
+    bind_central(app, station)
+    client = app.test_client()
+    reader.feed_for_test(b"ST,GS,+   2.00kg\r\n")
+    capture = client.post("/api/mesa/balanza/capturas", json={"codigo": "OF000129-OT563-M004"}).get_json()
+
+    assert client.get("/api/mesa/inventario/sesiones-repesaje").status_code == 200
+    candidate = client.post(
+        "/api/mesa/inventario/repesaje-candidato",
+        json={"codigo": "OF000129-OT563-M004", "sesion_id": "S1", "zona": "Z1"},
+    )
+    assert candidate.status_code == 200
+    posted = client.post(
+        "/api/mesa/inventario/repesajes",
+        json={
+            "sesion_id": "S1", "codigo": "OF000129-OT563-M004", "zona": "Z1",
+            "bruto": "2.000", "tara": "0.100", "clave": "central-rw-1",
+            "scale_token": capture["token"],
+        },
+    )
+    assert posted.status_code == 200
+    method, path, body, key = station.calls[-1]
+    assert (method, path) == ("POST", "/inventario/repesajes")
+    assert "captura" in body and body["captura"]["codigo"] == "OF000129-OT563-M004"
+    assert "scale_token" not in body
+    assert key is not None

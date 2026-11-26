@@ -26,8 +26,12 @@ export default function StationScaleDisplay({
     if (hasReading) {
       if (status.estable === false) {
         hint = forReturns ? 'Estabilizando · espere ST antes de recibir.' : 'Estabilizando · espere antes de capturar el peso.';
+      } else if (!forReturns && !status.base) {
+        hint = 'Esperando una lectura de la Accura con base NT o GS.';
       } else if (forReturns && status.base === 'NT' && Number(live) <= 0) {
         hint = 'Peso NETO debe ser mayor que 0 kg para recibir.';
+      } else if (!forReturns && Number(String(live).replace(',', '.')) <= 0) {
+        hint = 'Para capturar el peso, coloque la manga en la balanza.';
       } else {
         hint = `Accura · base ${status.base || 'sin base'} · ${status.base === 'GS' ? 'bruto' : 'lectura viva'}`;
       }

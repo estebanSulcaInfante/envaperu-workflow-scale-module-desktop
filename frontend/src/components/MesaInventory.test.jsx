@@ -25,6 +25,20 @@ const stubFetch = (fetcher) => vi.stubGlobal('fetch', (url, options) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('MesaInventory', () => {
+  it('mantiene el visor Accura visible desde el inicio en ambas pestañas y usa un solo escáner', async () => {
+    const fetcher = vi.fn((url) => url.endsWith('/estado') ? answer(state) : answer({}));
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="mesa" />);
+
+    await screen.findByRole('region', { name: 'Visor Accura' });
+    expect(screen.getAllByLabelText('Escanear manga')).toHaveLength(1);
+    expect(screen.getByRole('tab', { name: 'Repesaje de inventario' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
+    expect(screen.getByRole('region', { name: 'Visor Accura' })).toBeTruthy();
+    expect(screen.getAllByLabelText('Escanear manga')).toHaveLength(1);
+  });
+
   it('inicia en repesaje, cuenta solo mangas por pesar y conserva el pesaje al alternar pestañas', async () => {
     const tabState = {
       ...state,
@@ -301,36 +315,52 @@ describe('MesaInventory', () => {
   it('captura Accura GS como bruto y envía scale_token con tara local', async () => {
     const fetcher = vi.fn((url) => {
       if (url.endsWith('/estado')) return answer(state);
-      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'GS', kg: null, mensaje: 'ST' });
+      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'GS', kg: '1.000', estable: true, mensaje: 'ST' });
       if (url === '/api/mesa/balanza/capturas') return answer({ kg: '10.000', scale_token: 'scale-gs-1' });
       if (url.endsWith('/pesajes')) return answer({ codigo: 'MESA-001', neto: '8.500' });
       return answer({});
     });
     vi.stubGlobal('fetch', fetcher);
     render(<MesaInventory initialView="mesa" />);
-    await screen.findByText('Balanza Accura conectada · esperando lectura');
+    await screen.findByText('Balanza Accura lista');
     fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
     fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
     fireEvent.change(screen.getByLabelText('Tara (kg)'), { target: { value: '1,500' } });
     fireEvent.click(screen.getByRole('button', { name: 'Leer balanza' }));
     await screen.findByText(/Lectura Accura capturada/);
+    expect(screen.getByLabelText('Peso bruto (kg)').value).toBe('10.000');
+    expect(screen.getByLabelText('Lectura viva de Accura · bruto').textContent).toContain('1');
     fireEvent.click(screen.getByRole('button', { name: 'Registrar pesaje' }));
     const weighing = fetcher.mock.calls.find(([url]) => url.endsWith('/pesajes'));
     expect(JSON.parse(weighing[1].body)).toMatchObject({ bruto: '10.000', tara: '1.500', scale_token: 'scale-gs-1' });
     expect(JSON.parse(weighing[1].body).confirmar_sin_tara_indicador).toBeUndefined();
   });
 
+  it.each([['0.000', true], ['8.100', false], [null, true]])('bloquea captura Accura con kg=%s y estable=%s', async (kg, estable) => {
+    const fetcher = vi.fn((url) => {
+      if (url.endsWith('/estado')) return answer(state);
+      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'GS', kg, estable });
+      return answer({});
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Pesajes pendientes/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
+    expect(screen.getByRole('button', { name: 'Leer balanza' }).disabled).toBe(true);
+    expect(screen.getByRole('region', { name: 'Visor Accura' })).toBeTruthy();
+  });
+
   it('en base NT exige confirmar balanza sin tara y envía esa evidencia una sola vez', async () => {
     const fetcher = vi.fn((url) => {
       if (url.endsWith('/estado')) return answer(state);
-      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'NT', kg: null, mensaje: 'ST' });
+      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'NT', kg: '1.000', estable: true, mensaje: 'ST' });
       if (url === '/api/mesa/balanza/capturas') return answer({ kg: '10.000', scale_token: 'scale-nt-1' });
       if (url.endsWith('/pesajes')) return answer({ codigo: 'MESA-001', neto: '8.500' });
       return answer({});
     });
     vi.stubGlobal('fetch', fetcher);
     render(<MesaInventory initialView="mesa" />);
-    await screen.findByText('Balanza Accura conectada · esperando lectura');
+    await screen.findByText('Balanza Accura lista');
     fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
     fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
     expect(screen.getByRole('button', { name: 'Leer balanza' }).disabled).toBe(true);
@@ -407,7 +437,7 @@ describe('MesaInventory', () => {
     });
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
-    await screen.findByRole('heading', { name: 'Repesaje opcional de inventario' });
+    await screen.findByRole('region', { name: 'Repesaje opcional de inventario' });
     fireEvent.change(screen.getByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
     fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
     const scanner = screen.getByLabelText('Escanear manga');
@@ -428,7 +458,7 @@ describe('MesaInventory', () => {
     const fetcher = vi.fn((url, options) => {
       if (url.endsWith('/estado')) return answer(state);
       if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo' }], zonas: [{ id: 'Z1', nombre: 'C66' }] });
-      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'NT', kg: null, mensaje: 'ST' });
+      if (url === '/api/mesa/balanza') return answer({ modo: 'accura', disponible: true, base: 'NT', kg: '1.000', estable: true, mensaje: 'ST' });
       if (url === '/api/mesa/balanza/capturas') return answer({ kg: '2.000', scale_token: 'scale-reweigh-nt', base: 'NT' });
       if (url.endsWith('/repesaje-candidato')) return answer({ codigo: 'C66-001', pieza: 'TAPA', color: 'AZUL', zona: 'Z1', zona_anterior: 'Z1', neto: '1.500' });
       if (url.endsWith('/repesajes')) return answer({ codigo: 'C66-001', repesaje_id: 'R-NT', bruto: '2.000', tara: '0.100', neto: '1.900', neto_anterior: '1.500', diferencia: '0.400' }, 201);

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMesaPendingWeights } from '../services/useMesaPendingWeights';
+import { useStationScaleStatus } from '../services/useStationScaleStatus';
 import './MesaInventory.css';
 import { MesaNotices, useMesaNotices } from './MesaNotices';
+import StationScaleDisplay from './StationScaleDisplay';
 import {
   captureMesaScale,
-  getMesaScaleStatus,
   scaleErrorMessage,
 } from '../services/mesaScale';
 
@@ -385,8 +386,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const [tare, setTare] = useState('0');
   const [weighingBusy, setWeighingBusy] = useState(false);
   const [weighingResult, setWeighingResult] = useState(null);
-  const [scaleStatus, setScaleStatus] = useState({ modo: null, disponible: false, base: null, kg: null, mensaje: '' });
-  const [scaleStatusWarning, setScaleStatusWarning] = useState('');
   const [scaleBusy, setScaleBusy] = useState(false);
   const [tareConfirmedForNt, setTareConfirmedForNt] = useState(false);
   const scaleCaptures = useRef(new Map());
@@ -421,19 +420,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const scanRef = useRef(null);
   const operationKeys = useRef(new Map());
   const { notices, notify, dismiss } = useMesaNotices();
-
-  const refreshScaleStatus = async () => {
-    try {
-      const status = await getMesaScaleStatus();
-      setScaleStatus(status);
-      setScaleStatusWarning(status.modo ? '' : 'La estación no entregó un modo de balanza válido. Seleccione modo manual o conecte Accura y reintente.');
-      return status;
-    } catch (error) {
-      setScaleStatus({ modo: null, disponible: false, base: null, kg: null, mensaje: '' });
-      setScaleStatusWarning(scaleErrorMessage(error, 'No se pudo consultar la configuración de la balanza.'));
-      throw error;
-    }
-  };
+  const { scaleStatus, scaleStatusWarning, refreshScaleStatus } = useStationScaleStatus(view === 'mesa');
 
   const keyFor = (name) => {
     if (!operationKeys.current.has(name)) {
@@ -485,16 +472,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
   useEffect(() => {
     loadState();
   }, [loadState]);
-  useEffect(() => {
-    if (view !== 'mesa') return undefined;
-    let active = true;
-    refreshScaleStatus()
-      .then((status) => {
-        if (!active) return;
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [view]);
   useEffect(() => {
     if (view !== 'mesa') return undefined;
     let active = true;
@@ -550,8 +527,9 @@ export default function MesaInventory({ initialView = 'c66' }) {
   }, [reweighGross, reweighTare]);
   const accuraMode = scaleStatus.modo === 'accura';
   const manualMode = scaleStatus.modo === 'manual';
-  const scaleHasWeight = Boolean(parseWeight(scaleStatus.kg) && Number(String(scaleStatus.kg).replace(',', '.')) > 0);
-  const inventoryScaleReady = accuraMode && scaleStatus.disponible && ['GS', 'NT'].includes(scaleStatus.base) && scaleHasWeight;
+  const liveScaleKg = scaleStatus.kg_en_vivo ?? scaleStatus.kg;
+  const scaleHasWeight = Boolean(parseWeight(liveScaleKg) && Number(String(liveScaleKg).replace(',', '.')) > 0);
+  const inventoryScaleReady = accuraMode && scaleStatus.disponible && scaleStatus.estable !== false && ['GS', 'NT'].includes(scaleStatus.base) && scaleHasWeight;
   const inventoryScaleLabel = !accuraMode
     ? (manualMode ? 'Balanza manual' : 'Balanza sin configurar')
     : !scaleStatus.disponible
@@ -1122,7 +1100,11 @@ export default function MesaInventory({ initialView = 'c66' }) {
         notify({ type: 'error', text: latest.mensaje || 'Accura no está disponible. Reintente cuando la estación indique ST.' });
         return;
       }
-      setScaleStatus(latest);
+      const latestLiveKg = latest.kg_en_vivo ?? latest.kg;
+      if (latest.estable === false || (latestLiveKg != null && (!parseWeight(latestLiveKg) || Number(String(latestLiveKg).replace(',', '.')) <= 0))) {
+        notify({ type: 'error', text: latest.estable === false ? 'La lectura aún no está estable. Espere ST y reintente.' : 'La balanza no entregó un peso vivo positivo.' });
+        return;
+      }
       const scaleBase = latest.base;
       if (scaleBase === 'NT' && !tareConfirmedForNt) {
         notify({ type: 'error', text: 'Confirme que la balanza está sin tara para usar esta lectura como peso bruto.' });
@@ -1141,7 +1123,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
       if (!weight || Number(weight) <= 0) throw new Error('La balanza no devolvió un peso válido.');
       scaleCaptures.current.set(code, { operationId, token: value.token, base: scaleBase });
       setGross(weight);
-      setScaleStatus((current) => ({ ...current, kg: weight, disponible: true, mensaje: value.mensaje || current.mensaje }));
       notify({ type: 'success', text: `Lectura Accura capturada para ${code}: ${weight} kg.` });
     } catch (error) {
       notify({ type: 'error', text: scaleErrorMessage(error, 'No se pudo capturar la lectura. Reintente con el mismo código.') });
@@ -1275,6 +1256,67 @@ export default function MesaInventory({ initialView = 'c66' }) {
         text: operationMessage(error, 'No se pudo confirmar el faltante.'),
       });
     }
+  };
+
+  const renderScaleViewer = () => {
+    const hasPendingWeight = mesaTab === 'pending' && Boolean(pending) && !weighingResult;
+    const hasReweighCandidate = mesaTab === 'reweigh' && Boolean(reweighCandidate);
+    const captureTarget = hasReweighCandidate ? 'reweigh' : hasPendingWeight ? 'pending' : null;
+    const manualKg = hasReweighCandidate ? reweighGross : gross;
+    const manualLabel = hasReweighCandidate ? 'Visor de bruto del repesaje (kg)' : 'Visor de peso bruto (kg)';
+    const manualHint = hasReweighCandidate
+      ? 'Entrada manual explícita para repesaje; el neto se calcula con la tara.'
+      : 'Entrada manual explícita; use coma o punto, hasta 3 decimales.';
+    const needsNtTareConfirmation = scaleStatus.base === 'NT' && (
+      hasReweighCandidate ? !reweighTareConfirmedForNt : !tareConfirmedForNt
+    );
+    const captureDisabled = !inventoryScaleReady || scaleBusy || reweighScaleBusy || weighingBusy || needsNtTareConfirmation;
+    const capture = captureTarget === 'reweigh' ? captureReweighWeight : captureInventoryWeight;
+    return (
+      <section className="panel mesa-inventory-scale-panel" aria-label="Visor Accura">
+        <h2 className="panel-header">Lectura de balanza</h2>
+        <div className="panel-body mesa-inventory-scale-body">
+          <StationScaleDisplay
+            status={scaleStatus}
+            manualKg={captureTarget && manualMode ? manualKg : ''}
+            manualLabel={manualLabel}
+            manualHint={manualHint}
+          />
+          {scaleStatusWarning && <p className="mesa-scale-warning" role="status">{scaleStatusWarning}</p>}
+          {captureTarget && accuraMode && scaleStatus.base === 'NT' && (
+            <label className="mesa-inventory-check mesa-scale-check">
+              <input
+                type="checkbox"
+                checked={hasReweighCandidate ? reweighTareConfirmedForNt : tareConfirmedForNt}
+                onChange={(event) => {
+                  if (hasReweighCandidate) setReweighTareConfirmedForNt(event.target.checked);
+                  else setTareConfirmedForNt(event.target.checked);
+                }}
+              />
+              Confirmo que la balanza está sin tara; usaré esta lectura como peso bruto.
+            </label>
+          )}
+          {captureTarget && accuraMode && (
+            <div className="mesa-scale-capture-actions">
+              <p className="mesa-scale-active-item">
+                Manga activa: <strong>{hasReweighCandidate ? reweighCandidate.codigo : pending.codigo}</strong>
+              </p>
+              <button
+                id={captureTarget === 'reweigh' ? 'scale-reweigh-capture' : 'scale-capture'}
+                type="button"
+                className="mesa-inventory-btn secondary"
+                onClick={capture}
+                disabled={captureDisabled}
+              >
+                {captureTarget === 'reweigh'
+                  ? (reweighScaleBusy ? 'Leyendo Accura…' : 'Leer bruto estable en Accura')
+                  : (scaleBusy ? 'Leyendo…' : 'Leer balanza')}
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+    );
   };
 
   const renderSession = () => {
@@ -1453,17 +1495,11 @@ export default function MesaInventory({ initialView = 'c66' }) {
     const candidatePreviousZone = reweighCandidate?.zona_anterior || reweighCandidate?.zona;
     const candidateZoneName = reweighCatalog.zonas.find((item) => item.id === candidatePreviousZone)?.nombre || candidatePreviousZone;
     return (
-      <section className="mesa-inventory-panel mesa-inventory-reweigh" aria-label="Repesaje opcional de inventario">
-        <div className="mesa-inventory-panel-heading">
-          <div>
-            <h2>Repesaje opcional de inventario</h2>
-            <p>Para repesar una manga en stock, elige el conteo y la habitación donde la encontraste.</p>
-          </div>
-        </div>
+      <section className="mesa-inventory-reweigh" aria-label="Repesaje opcional de inventario">
         <div className="mesa-inventory-form-grid mesa-inventory-reweigh-context">
           <label htmlFor="reweigh-session">Sesión abierta de conteo
             <select id="reweigh-session" aria-label="Sesión abierta de conteo" value={reweighSessionId} onChange={(event) => { if (reweighCandidate) clearKey(`repesaje-captura:${reweighCandidate.codigo}`); setReweighSessionId(event.target.value); setReweighCandidate(null); setReweighGross(''); setReweighTare('0'); setReweighCapture(null); setReweighTareConfirmedForNt(false); setReweighZoneConfirmed(false); }}>
-              <option value="">Selecciona una sesión ABIERTA</option>
+              <option value="">Selecciona el conteo</option>
               {reweighCatalog.sesiones.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
             </select>
           </label>
@@ -1488,9 +1524,11 @@ export default function MesaInventory({ initialView = 'c66' }) {
               <label htmlFor="reweigh-gross">Bruto del repesaje (kg)<input id="reweigh-gross" aria-label="Bruto del repesaje (kg)" inputMode="decimal" value={reweighGross} readOnly={accuraMode} onChange={(event) => setReweighGross(event.target.value)} placeholder="0,000" /></label>
               <label htmlFor="reweigh-tare">Tara del repesaje (kg)<input id="reweigh-tare" aria-label="Tara del repesaje (kg)" inputMode="decimal" value={reweighTare} onChange={(event) => setReweighTare(event.target.value)} placeholder="0,000" /></label>
             </div>
-            <p className="mesa-inventory-hint">Neto medido: <strong>{reweighNet !== null && reweighNet > 0 ? reweighNet.toFixed(3) : '—'} kg</strong>. {accuraMode ? 'Captura Accura estable requerida.' : 'Modo demo local: entrada manual explícita; sin ajuste de stock.'}</p>
-            {accuraMode && scaleStatus.base === 'NT' && <label className="mesa-inventory-check"><input type="checkbox" checked={reweighTareConfirmedForNt} onChange={(event) => setReweighTareConfirmedForNt(event.target.checked)} /> Confirmo que la balanza está sin tara; usaré esta lectura como peso bruto.</label>}
-            {accuraMode && <button type="button" className="mesa-inventory-btn secondary" onClick={captureReweighWeight} disabled={reweighScaleBusy || !scaleStatus.disponible}>{reweighScaleBusy ? 'Leyendo Accura…' : 'Leer bruto estable en Accura'}</button>}
+            <p className="mesa-inventory-hint">
+              Neto medido <strong>{reweighNet !== null && reweighNet > 0 ? reweighNet.toFixed(3) : '—'} kg</strong>.
+              {accuraMode && !reweighCapture?.scale_token && ' Capture una lectura estable de la Accura.'}
+              {manualMode && ' Peso ingresado manualmente.'}
+            </p>
             <button type="button" className="mesa-inventory-btn primary" onClick={saveReweigh} disabled={reweighBusy || !reweighGross || reweighNet === null || reweighNet <= 0 || (accuraMode && !reweighCapture?.scale_token) || (reweighCapture?.base === 'NT' && !reweighTareConfirmedForNt) || (candidatePreviousZone !== reweighZone && !reweighZoneConfirmed)}>{reweighBusy ? 'Guardando…' : 'Guardar repesaje'}</button>
           </section>
         )}
@@ -1504,46 +1542,45 @@ export default function MesaInventory({ initialView = 'c66' }) {
     );
   };
 
+  const renderMesaTabs = () => (
+    <nav className="tab-nav" role="tablist" aria-label="Operaciones de inventario">
+        <button
+          type="button"
+          role="tab"
+          id="mesa-tab-reweigh"
+          ref={(node) => { mesaTabRefs.current.reweigh = node; }}
+          aria-selected={mesaTab === 'reweigh'}
+          aria-controls="mesa-panel-reweigh"
+          tabIndex={mesaTab === 'reweigh' ? 0 : -1}
+          className={`tab-btn ${mesaTab === 'reweigh' ? 'active' : ''}`}
+          onKeyDown={(event) => handleMesaTabKeyDown(event, 'reweigh')}
+          onClick={() => { setMesaTab('reweigh'); focusScanner(); }}
+        >
+          Repesaje de inventario
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="mesa-tab-pending"
+          ref={(node) => { mesaTabRefs.current.pending = node; }}
+          aria-selected={mesaTab === 'pending'}
+          aria-controls="mesa-panel-pending"
+          tabIndex={mesaTab === 'pending' ? 0 : -1}
+          className={`tab-btn ${mesaTab === 'pending' ? 'active' : ''} ${pendingToWeigh.length ? 'has-pending' : ''}`}
+          onKeyDown={(event) => handleMesaTabKeyDown(event, 'pending')}
+          onClick={() => { setMesaTab('pending'); focusScanner(); }}
+        >
+          Pesajes pendientes <span className="mesa-inventory-tab-count">{pendingToWeigh.length}</span>
+        </button>
+    </nav>
+  );
+
   const renderMesa = () => (
-    <div className={`mesa-inventory-columns ${mesaTab === 'reweigh' ? 'mesa-inventory-reweigh-layout' : ''}`}>
-      <section className="mesa-inventory-panel primary-panel">
-        <div className="mesa-inventory-panel-heading">
-          <div>
-            <h2>Pesaje y repesaje de mangas</h2>
-            <p>Escanea una manga para pesarla o repesarla con la balanza configurada.</p>
-          </div>
-          <span className={`mesa-inventory-scale ${accuraMode && scaleStatus.disponible ? 'ready' : ''}`}>⚖ {inventoryScaleLabel}</span>
-        </div>
-        <div className="mesa-inventory-tabs" role="tablist" aria-label="Operaciones de inventario">
-          <button
-            type="button"
-            role="tab"
-            id="mesa-tab-reweigh"
-            ref={(node) => { mesaTabRefs.current.reweigh = node; }}
-            aria-selected={mesaTab === 'reweigh'}
-            aria-controls="mesa-panel-reweigh"
-            tabIndex={mesaTab === 'reweigh' ? 0 : -1}
-            className={mesaTab === 'reweigh' ? 'active' : ''}
-            onKeyDown={(event) => handleMesaTabKeyDown(event, 'reweigh')}
-            onClick={() => { setMesaTab('reweigh'); focusScanner(); }}
-          >
-            Repesaje de inventario
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="mesa-tab-pending"
-            ref={(node) => { mesaTabRefs.current.pending = node; }}
-            aria-selected={mesaTab === 'pending'}
-            aria-controls="mesa-panel-pending"
-            tabIndex={mesaTab === 'pending' ? 0 : -1}
-            className={`${mesaTab === 'pending' ? 'active' : ''} ${pendingToWeigh.length ? 'has-pending' : ''}`}
-            onKeyDown={(event) => handleMesaTabKeyDown(event, 'pending')}
-            onClick={() => { setMesaTab('pending'); focusScanner(); }}
-          >
-            Pesajes pendientes <span className="mesa-inventory-tab-count">{pendingToWeigh.length}</span>
-          </button>
-        </div>
+    <div className="mesa-pilot-grid scm-weighing-layout mesa-inventory-workspace">
+      <section className="panel primary-panel">
+        <h2 className="panel-header">Inventario de mesa</h2>
+        <h3 className="mesa-inventory-task-title">{mesaTab === 'reweigh' ? 'Escanee la manga a repesar' : 'Seleccione o escanee la manga pendiente'}</h3>
+        {loadFailed && <NoticeButton secondary onClick={loadState}>Reintentar carga</NoticeButton>}
         <form className="mesa-inventory-scan-form" onSubmit={scanMesa}>
           <label htmlFor="mesa-inventory-scan">Escanear manga</label>
           <div>
@@ -1572,7 +1609,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
           </div>
         ) : (
           <div id="mesa-panel-pending" role="tabpanel" aria-labelledby="mesa-tab-pending">
-        {scaleStatusWarning && <div className="mesa-scale-warning-wrap"><p className="mesa-scale-warning" role="status">{scaleStatusWarning}</p><button type="button" className="mesa-inventory-btn secondary" onClick={() => refreshScaleStatus().catch(() => {})} disabled={scaleBusy || weighingBusy}>Reintentar estado de balanza</button></div>}
         <div
           className="mesa-inventory-pending-list"
           aria-label="Pendientes de pesaje"
@@ -1605,11 +1641,14 @@ export default function MesaInventory({ initialView = 'c66' }) {
             aria-label={`Balanza ${accuraMode ? 'Accura' : 'manual'}`}
           >
             <div className="mesa-inventory-weight-display">
-              <span>{accuraMode ? 'Bruto capturado · manga completa' : 'Neto calculado · entrada manual'}</span>
-              <strong>
-                {net !== null && net > 0 ? net.toFixed(3) : '—'}{' '}
-                <small>kg</small>
-              </strong>
+              <div>
+                <span>{accuraMode ? 'Bruto capturado · manga completa' : 'Bruto ingresado · manga completa'}</span>
+                <strong>{gross ? Number(String(gross).replace(',', '.')).toFixed(3) : '—'} <small>kg</small></strong>
+              </div>
+              <div className="mesa-inventory-net-display">
+                <span>Neto a guardar</span>
+                <strong>{net !== null && net > 0 ? net.toFixed(3) : '—'} <small>kg</small></strong>
+              </div>
             </div>
             <div className="mesa-inventory-form-grid">
               <label htmlFor="gross-weight">
@@ -1644,23 +1683,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
                   : 'Accura entrega NT. Confirme que la balanza está sin tara para tratar la lectura como bruto antes de descontar la tara local.')
                 : 'Entrada manual explícita · use coma o punto, hasta 3 decimales. El neto debe ser mayor que 0.'}
             </p>
-            {scaleStatusWarning && <p className="mesa-scale-warning" role="status">{scaleStatusWarning}</p>}
-            {accuraMode && scaleStatus.base === 'NT' && (
-              <label className="mesa-inventory-check">
-                <input type="checkbox" checked={tareConfirmedForNt} onChange={(event) => setTareConfirmedForNt(event.target.checked)} />
-                Confirmo que la balanza está sin tara; usaré esta lectura como peso bruto.
-              </label>
-            )}
-            {accuraMode && (
-              <div className="mesa-scale-capture-actions">
-                <button type="button" className="mesa-inventory-btn secondary" onClick={() => refreshScaleStatus().catch(() => {})} disabled={scaleBusy || weighingBusy}>
-                  Actualizar estado de balanza
-                </button>
-                <button id="scale-capture" type="button" className="mesa-inventory-btn secondary" onClick={captureInventoryWeight} disabled={!scaleStatus.disponible || scaleBusy || weighingBusy || (scaleStatus.base === 'NT' && !tareConfirmedForNt)}>
-                  {scaleBusy ? 'Leyendo…' : gross ? 'Volver a leer balanza' : 'Leer balanza'}
-                </button>
-              </div>
-            )}
             {((gross && !parseWeight(gross)) ||
               (tare && !parseWeight(tare)) ||
               (net !== null && net <= 0)) && (
@@ -1722,12 +1744,9 @@ export default function MesaInventory({ initialView = 'c66' }) {
         )}
       </section>
       <aside className="mesa-inventory-secondary">
-        {mesaTab === 'pending' && <section className="mesa-inventory-panel">
-          <h2>Registrar manga sin identidad</h2>
-          <p>
-            Selecciona la zona donde fue encontrada y su pieza y color. La mesa
-            genera el código y deja listo el pesaje de esa misma manga.
-          </p>
+        {renderScaleViewer()}
+        {mesaTab === 'pending' && <section className="panel">
+          <h2 className="panel-header">Registrar manga sin identidad</h2>
           {reservedCode && (
             <div className="mesa-inventory-scan-feedback" role="status">
               <strong>{reservedCode}</strong> · se reutilizará esta etiqueta.
@@ -1952,7 +1971,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       className="mesa-inventory app"
       aria-label="Inventario del módulo de pesaje"
     >
-      <header className="header mesa-inventory-header">
+      <header className={view === 'mesa' ? 'header' : 'header mesa-inventory-header'}>
         <div>
           <h1>
             {lanMode
@@ -1963,46 +1982,32 @@ export default function MesaInventory({ initialView = 'c66' }) {
           {lanMode && <p>{selectedZoneName}</p>}
         </div>
         {!lanMode && (
-          <div className="connection-badge">
+          <div className={`connection-badge ${view === 'mesa' && accuraMode && scaleStatus.disponible ? 'connected' : ''}`}>
             {loading ? 'Cargando inventario…' : inventoryScaleLabel}
           </div>
         )}
       </header>
-      <main className="mesa-inventory-main">
-        <div className="mesa-inventory-title-row">
-          {!lanMode && <h2>{MODE_COPY[view].title}</h2>}
-          <div className="mesa-inventory-actions">
-            {loadFailed && (
-              <NoticeButton secondary onClick={loadState}>
-                Reintentar carga
-              </NoticeButton>
+      {view === 'mesa' && renderMesaTabs()}
+      <main className={`mesa-inventory-main ${view === 'mesa' ? 'mesa-inventory-main-mesa' : ''}`}>
+        {view === 'mesa' ? renderMesa() : (
+          <>
+            <div className="mesa-inventory-title-row">
+              {!lanMode && <h2>{MODE_COPY[view].title}</h2>}
+              <div className="mesa-inventory-actions">
+                {loadFailed && <NoticeButton secondary onClick={loadState}>Reintentar carga</NoticeButton>}
+                {!lanMode && <NoticeButton secondary onClick={loadState} disabled={loading}>Actualizar estado</NoticeButton>}
+              </div>
+            </div>
+            {view === 'revision' && lastReceipt?.id && (
+              <section className="mesa-inventory-result" role="status">
+                <strong>Comprobante AJ-{String(lastReceipt.id).padStart(4, '0')}</strong>
+                <span>{lastReceipt.codigo} · {Number(lastReceipt.delta) > 0 ? '+' : ''}{Number(lastReceipt.delta).toFixed(3)} kg · {lastReceipt.motivo}</span>
+                {lastReceipt.vinculo_baja && <span>Baja vinculada · {lastReceipt.vinculo_baja}</span>}
+              </section>
             )}
-            {!lanMode && (
-              <NoticeButton secondary onClick={loadState} disabled={loading}>
-                Actualizar estado
-              </NoticeButton>
-            )}
-          </div>
-        </div>
-        {view === 'revision' && lastReceipt?.id && (
-          <section className="mesa-inventory-result" role="status">
-            <strong>
-              Comprobante AJ-{String(lastReceipt.id).padStart(4, '0')}
-            </strong>
-            <span>
-              {lastReceipt.codigo} · {Number(lastReceipt.delta) > 0 ? '+' : ''}
-              {Number(lastReceipt.delta).toFixed(3)} kg · {lastReceipt.motivo}
-            </span>
-            {lastReceipt.vinculo_baja && (
-              <span>Baja vinculada · {lastReceipt.vinculo_baja}</span>
-            )}
-          </section>
+            {view === 'c66' ? renderSession() : renderRevision()}
+          </>
         )}
-        {view === 'c66'
-          ? renderSession()
-          : view === 'mesa'
-            ? renderMesa()
-            : renderRevision()}
       </main>
       <MesaNotices notices={notices} dismiss={dismiss} />
     </section>

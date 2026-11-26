@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  armMesaScaleCapture,
   captureMesaScale,
   getMesaScaleStatus,
   hasLiveScaleReading,
@@ -58,6 +59,17 @@ describe('mesa scale contract', () => {
     }));
     expect(fetcher).toHaveBeenNthCalledWith(2, '/api/mesa/balanza/capturas', expect.objectContaining({
       body: JSON.stringify({ codigo: 'INV-001', scale_token: 'cap-2' }),
+    }));
+  });
+
+  it('arms the selected manga without claiming the live ticket', async () => {
+    const fetcher = vi.fn(() => response({ codigo: 'INV-001', reading_id: 'READ-1', armado: true }, 201));
+    await expect(armMesaScaleCapture({ codigo: 'INV-001', fetcher })).resolves.toMatchObject({
+      codigo: 'INV-001', reading_id: 'READ-1', armado: true,
+    });
+    expect(fetcher).toHaveBeenCalledWith('/api/mesa/balanza/armar', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ codigo: 'INV-001' }),
     }));
   });
 });

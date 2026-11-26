@@ -283,6 +283,59 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
             )
         return jsonify(reader.status())
 
+    @app.post("/api/mesa/balanza/armar")
+    def arm_scale_capture():
+        """Fija el ticket visible al seleccionar manga, sin reclamarlo."""
+        payload = _payload()
+        code = payload.get("codigo")
+        if not isinstance(code, str) or not code.strip():
+            raise MesaPilotError("codigo debe ser texto no vacío", 422)
+        reader = app.extensions.get("mesa_scale_reader")
+        if reader is None:
+            raise MesaPilotError("No hay balanza Accura configurada", 409)
+        code = code.strip()
+        connection = _db()
+        known = central is not None or connection.execute("SELECT 1 FROM units WHERE code = ?", (code,)).fetchone()
+        if not known:
+            try:
+                known = connection.execute("SELECT 1 FROM inv_mangas WHERE codigo = ?", (code,)).fetchone()
+            except sqlite3.OperationalError:
+                known = None
+        if known is None:
+            raise MesaPilotError(f"No existe la manga {code}", 404)
+        if not getattr(reader, "requires_print_arm", False):
+            return jsonify(codigo=code, armado=False), 200
+        try:
+            ticket = reader.current_ticket(allow_empty=True)
+        except ValueError as error:
+            raise MesaPilotError(str(error), 409)
+        reading_id = str(ticket.get("reading_id") or "")
+        existing = connection.execute(
+            "SELECT token, codigo, kg, base, captured_at, expires_at, reading_id, source "
+            "FROM mesa_scale_captures WHERE reading_id = ?", (reading_id,)
+        ).fetchone()
+        if existing is not None:
+            if existing["codigo"] != code:
+                raise MesaPilotError("La lectura ya fue capturada para otra manga", 409)
+            return jsonify(**dict(existing), armado=False, replayed=True), 200
+        current = connection.execute(
+            "SELECT codigo, reading_id FROM mesa_scale_arms WHERE codigo = ?", (code,)
+        ).fetchone()
+        if current is not None and current["reading_id"] == reading_id:
+            return jsonify(codigo=code, reading_id=reading_id or None, armado=True), 200
+        if current is not None:
+            connection.execute("DELETE FROM mesa_scale_arms WHERE codigo = ?", (code,))
+        other = connection.execute(
+            "SELECT codigo FROM mesa_scale_arms WHERE reading_id = ?", (reading_id,)
+        ).fetchone()
+        if other is not None and other["codigo"] != code:
+            connection.execute("DELETE FROM mesa_scale_arms WHERE codigo = ?", (other["codigo"],))
+        connection.execute(
+            "INSERT INTO mesa_scale_arms (codigo, reading_id, armed_at) VALUES (?, ?, ?)",
+            (code, reading_id, _utc_now()),
+        )
+        return jsonify(codigo=code, reading_id=reading_id or None, armado=True), 201
+
     @app.post("/api/mesa/balanza/capturas")
     @app.post("/api/mesa/balanza/captura")
     def freeze_scale_capture():

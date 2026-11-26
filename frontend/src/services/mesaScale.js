@@ -1,5 +1,6 @@
 export const MESA_SCALE_STATUS_URL = '/api/mesa/balanza';
 export const MESA_SCALE_CAPTURE_URL = '/api/mesa/balanza/capturas';
+export const MESA_SCALE_ARM_URL = '/api/mesa/balanza/armar';
 
 export const EMPTY_SCALE = Object.freeze({
   modo: null,
@@ -98,6 +99,23 @@ export async function captureMesaScale({
     kg: kg == null ? null : String(kg),
     token: data?.scale_token || data?.token || data?.capture_token || token || null,
   };
+}
+
+export async function armMesaScaleCapture({ codigo, fetcher = globalThis.fetch }) {
+  let response;
+  try {
+    response = await fetcher(MESA_SCALE_ARM_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codigo }),
+    });
+  } catch (cause) {
+    const error = new Error('No se pudo preparar la lectura de la balanza.');
+    error.kind = 'network';
+    error.cause = cause;
+    throw error;
+  }
+  return readJsonResponse(response, 'No se pudo preparar la lectura de la balanza.');
 }
 
 export function scaleErrorMessage(error, fallback = 'No se pudo leer la balanza. Reintente con el mismo código.') {

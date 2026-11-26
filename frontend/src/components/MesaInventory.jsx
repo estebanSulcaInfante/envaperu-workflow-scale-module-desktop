@@ -5,6 +5,7 @@ import './MesaInventory.css';
 import { MesaNotices, useMesaNotices } from './MesaNotices';
 import StationScaleDisplay from './StationScaleDisplay';
 import {
+  armMesaScaleCapture,
   captureMesaScale,
   scaleErrorMessage,
 } from '../services/mesaScale';
@@ -600,6 +601,9 @@ export default function MesaInventory({ initialView = 'c66', stationName = '' })
       setPendingContextDisplay('');
       setScanner('');
       setReweighZoneConfirmed((candidate.zona_anterior || candidate.zona) === reweighZone);
+      void armMesaScaleCapture({ codigo: candidate.codigo }).catch((error) => {
+        notify({ type: 'error', text: scaleErrorMessage(error, 'No se pudo preparar la lectura de la balanza.') });
+      });
       notify({ type: 'info', text: `${candidate.codigo} resuelta. Captura el peso estable para continuar.` });
       return true;
     } catch (error) {
@@ -960,6 +964,9 @@ export default function MesaInventory({ initialView = 'c66', stationName = '' })
     );
     setConfirmed(false);
     setConfirmationReason('');
+    void armMesaScaleCapture({ codigo: next.codigo }).catch((error) => {
+      notify({ type: 'error', text: scaleErrorMessage(error, 'No se pudo preparar la lectura de la balanza.') });
+    });
     notify({
       type: 'info',
       text:

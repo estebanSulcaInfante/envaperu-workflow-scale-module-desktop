@@ -265,3 +265,21 @@ def test_e1_ticket_arm_survives_app_restart_until_print(tmp_path):
     )
     assert captured.status_code == 201
 
+
+def test_e1_selection_arm_is_non_consuming_and_makes_first_capture_valid(tmp_path):
+    source = StationSnapshot()
+    app, _ = station_app(tmp_path / "e1.sqlite3", shared_station_url="http://127.0.0.1:5050", inventory_only=True)
+    app.extensions["mesa_scale_reader"] = make_reader(source)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+
+    armed = client.post("/api/mesa/balanza/armar", json={"codigo": "INV-DEMO-001"})
+    assert armed.status_code == 201
+    assert armed.get_json()["reading_id"] == "READ-1"
+    assert source.claim_calls == []
+
+    source.snapshot["reading_id"] = "READ-2"
+    captured = client.post("/api/mesa/balanza/capturas", json={"codigo": "INV-DEMO-001"})
+    assert captured.status_code == 201
+    assert len(source.claim_calls) == 1
+

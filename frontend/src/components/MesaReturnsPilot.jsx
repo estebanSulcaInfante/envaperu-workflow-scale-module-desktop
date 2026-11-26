@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './MesaReturnsPilot.css';
+import StationScaleDisplay, { formatLiveScaleKg } from './StationScaleDisplay';
+import { useStationScaleStatus } from '../services/useStationScaleStatus';
 import { MesaNotices, useMesaNotices } from './MesaNotices';
 import {
   captureMesaScale,
-  EMPTY_SCALE,
-  getMesaScaleStatus,
   hasLiveScaleReading,
   scaleErrorMessage,
 } from '../services/mesaScale';
@@ -301,14 +301,6 @@ function WeightInput({ value, onChange, disabled, manual = true }) {
   );
 }
 
-function formatLiveScaleKg(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return '—';
-  const [whole, decimals] = numeric.toFixed(3).split('.');
-  const trimmed = decimals.replace(/0+$/, '');
-  return `${whole},${trimmed || '0'}`;
-}
-
 export default function MesaReturnsPilot({ showExamples = false }) {
   const [mode, setMode] = useState(readMode);
   const [units, setUnits] = useState([]);
@@ -327,10 +319,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [scaleStatus, setScaleStatus] = useState(EMPTY_SCALE);
-  const [scaleStatusWarning, setScaleStatusWarning] = useState('');
-  const [scaleConnection, setScaleConnection] = useState('unknown');
-  const scaleRequestRef = useRef(null);
+  const { scaleStatus, scaleStatusWarning, scaleConnection } = useStationScaleStatus();
   const scaleCaptures = useRef(new Map());
   const { notices, notify: setNotice, dismiss } = useMesaNotices();
   const unionStepNotice = useRef(null);
@@ -338,33 +327,6 @@ export default function MesaReturnsPilot({ showExamples = false }) {
     if (mode !== 'union') return setNotice(notice);
     if (unionStepNotice.current) dismiss(unionStepNotice.current);
     unionStepNotice.current = setNotice(notice);
-  };
-
-  const refreshScaleStatus = async (options = {}) => {
-    if (scaleRequestRef.current) return scaleRequestRef.current;
-    const request = getMesaScaleStatus(globalThis.fetch, options)
-      .then((status) => {
-        setScaleStatus(status);
-        setScaleConnection(status.modo === 'manual' ? 'manual' : status.modo === 'accura' && status.disponible ? 'connected' : 'disconnected');
-        setScaleStatusWarning(status.modo ? '' : 'La estación no entregó un modo de balanza válido. Seleccione modo manual o conecte Accura y reintente.');
-        return status;
-      })
-      .catch((error) => {
-        if (error?.name === 'AbortError') throw error;
-        setScaleStatus(EMPTY_SCALE);
-        setScaleConnection('disconnected');
-        setScaleStatusWarning(scaleErrorMessage(error, 'No se pudo consultar la configuración de la balanza.'));
-        throw error;
-      })
-      .finally(() => {
-        scaleRequestRef.current = null;
-      });
-    scaleRequestRef.current = request;
-    try {
-      return await request;
-    } catch (error) {
-      throw error;
-    }
   };
 
   const refreshState = async () => {
@@ -424,57 +386,6 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    let timer = null;
-    let controller = null;
-    let running = false;
-    const liveSampleEveryMs = 300;
-    const retryEveryMs = 1500;
-
-    const schedule = (delay) => {
-      if (active) timer = window.setTimeout(sample, delay);
-    };
-    const sample = async () => {
-      if (!active || running) return;
-      if (document.visibilityState === 'hidden') return;
-      running = true;
-      controller = new AbortController();
-      try {
-        const status = await refreshScaleStatus({ signal: controller.signal });
-        schedule(status.modo === 'accura' && status.disponible ? liveSampleEveryMs : retryEveryMs);
-      } catch (error) {
-        if (error?.name !== 'AbortError') {
-          // The warning state is rendered by refreshScaleStatus; keep the loop alive for reconnection.
-        }
-        schedule(retryEveryMs);
-      } finally {
-        controller = null;
-        running = false;
-      }
-    };
-    const onVisibilityChange = () => {
-      if (!active || running) return;
-      if (document.visibilityState === 'hidden') {
-        if (timer) window.clearTimeout(timer);
-        timer = null;
-        return;
-      }
-      if (timer) window.clearTimeout(timer);
-      timer = null;
-      sample();
-    };
-
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    sample();
-    return () => {
-      active = false;
-      if (timer) window.clearTimeout(timer);
-      if (controller) controller.abort();
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, []);
-
-  useEffect(() => {
     if (!pendingUnion || !receivingPending) return undefined;
     const focusTimer = window.setTimeout(() => receiveInputRef.current?.focus(), 0);
     return () => window.clearTimeout(focusTimer);
@@ -515,7 +426,6 @@ export default function MesaReturnsPilot({ showExamples = false }) {
     || (scaleStatus.disponible && scaleStatus.base === 'NT' && scaleHasPositiveLiveWeight && scaleIsStable)
   );
   const receiveReady = manualMode ? Boolean(currentWeight) : accuraReceiveReady;
-  const scaleVisualState = manualMode ? 'manual' : scaleConnection === 'connected' ? 'connected' : 'disconnected';
   const returnScaleLabel = scaleConnection === 'disconnected'
     ? 'Balanza Accura desconectada'
     : !accuraMode
@@ -1005,23 +915,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
         <section className="panel" aria-labelledby="mesa-scale-title">
             <h2 id="mesa-scale-title" className="panel-header">Lectura de balanza</h2>
             <div className="panel-body">
-              <div className={`scm-live-weight ${scaleVisualState}`} aria-label={`Lectura ${accuraMode && scaleStatus.base === 'GS' ? 'bruta' : 'neta'} ${accuraMode ? 'Accura' : 'manual'}`}>
-                <span className="scm-live-weight-label">{accuraMode ? `Lectura viva de Accura${scaleStatus.base === 'GS' ? ' · bruto' : ''}` : 'Peso neto de retorno'}</span>
-                <div className="scm-live-weight-reading">
-                  <strong>{accuraMode && scaleHasLiveReading ? formatLiveScaleKg(liveScaleKg) : (currentWeight ? formatLiveScaleKg(currentWeight) : '—')}</strong><span>kg</span>
-                </div>
-                <small>{accuraMode
-                  ? (scaleStatus.disponible
-                    ? (scaleHasLiveReading
-                      ? (scaleStatus.estable === false
-                        ? 'Estabilizando · espere ST antes de recibir.'
-                        : scaleStatus.base === 'NT' && !scaleHasPositiveLiveWeight
-                          ? 'Peso NETO debe ser mayor que 0 kg para recibir.'
-                          : `Accura · base ${scaleStatus.base || 'sin base'} · ${scaleStatus.base === 'GS' ? 'bruto' : 'lectura viva'}`)
-                      : (scaleStatus.mensaje || 'Accura conectada · espere estabilización'))
-                    : (scaleStatus.mensaje || 'Accura no disponible'))
-                  : 'Entrada manual explícita'}</small>
-              </div>
+              <StationScaleDisplay status={scaleStatus} manualKg={currentWeight} manualLabel="Peso neto de retorno" forReturns />
               {scaleStatusWarning && <div className="mesa-scale-warning-wrap"><p className="mesa-scale-warning" role="status">{scaleStatusWarning}</p></div>}
               {accuraMode ? (
                 <div className="mesa-scale-capture-actions">

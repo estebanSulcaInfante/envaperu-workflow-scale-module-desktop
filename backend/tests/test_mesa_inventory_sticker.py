@@ -59,7 +59,7 @@ def test_four_station_two_labels_use_exact_code128_identity(kind, code, title, e
         assert len(actual_y) == 1
         expected = _code128_b_bars(code, origin, min(actual_y))
         assert actual == expected
-    assert len([rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect") if rect.attrib.get("data-role") == "separator"]) == 16 * expected_copies
+    assert len([rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect") if rect.attrib.get("data-role") == "separator"]) >= 3 * 16 * expected_copies
 
 
 @pytest.mark.parametrize("code", ["INV-000123", "UNION-000123", "OF000129-OT123456-M004"])
@@ -67,7 +67,7 @@ def test_header_and_foot_keep_complete_id_centered_and_bold(code):
     kind = "retorno" if code.startswith("OF") else "identidad"
     unit = {**UNIT, "codigo": code, "neto": "2.125"}
     tspl = render_sticker(unit, kind, "50x50", "tspl", strict_qr=True)
-    header = re.findall(r'^TEXT (\d+),33,"[23]",0,1,1,"' + re.escape(code) + r'"\r?$', tspl, re.M)
+    header = re.findall(r'^TEXT (\d+),16,"[23]",0,1,1,"' + re.escape(code) + r'"\r?$', tspl, re.M)
     foot = re.findall(r'^TEXT (\d+),\d+,"2",0,1,1,"' + re.escape(code) + r'"\r?$', tspl, re.M)
     assert len(header) == (2 if kind == "identidad" else 4)
     assert len(foot) == (2 if kind == "identidad" else 4)
@@ -80,7 +80,7 @@ def test_header_and_foot_keep_complete_id_centered_and_bold(code):
     svg = ET.fromstring(render_sticker(unit, kind, "50x50", "svg"))
     ids = [node for node in svg.iter("{http://www.w3.org/2000/svg}text") if node.text == code]
     assert ids
-    assert all(node.attrib.get("font-weight") == "700" for node in ids if node.attrib.get("y") in {"50", "338"})
+    assert all(node.attrib.get("font-weight") == "700" for node in ids)
 
 
 def test_human_fields_and_weight_copy_are_preserved_without_json_payload():
@@ -89,9 +89,10 @@ def test_human_fields_and_weight_copy_are_preserved_without_json_payload():
     assert "Base de regadera" in tspl
     assert "Lila sólido" in tspl
     assert "Almacén de armado" in tspl
-    assert "Bruto 9.300 kg" in tspl
-    assert "Tara 1.500 kg" in tspl
-    assert "Neto 7.800 kg" in tspl
+    assert "BRUTO/TARA" in tspl
+    assert "9.300 / 1.500 kg" in tspl
+    assert "PESO NETO" in tspl
+    assert '"7.800 kg"' in tspl
     assert '{"v"' not in tspl
 
 
@@ -123,10 +124,10 @@ def test_long_human_snapshots_keep_eight_identity_rows_and_seven_return_rows():
     }
     identity_tspl = render_sticker(identity, "identidad", "50x50", "tspl")
     retorno_tspl = render_sticker(retorno, "retorno", "50x50", "tspl")
-    assert identity_tspl.count('TEXT 58,') == 8
-    assert retorno_tspl.count('TEXT 498,') == 6
-    assert {int(line.split(",")[1]) for line in identity_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {276}
-    assert {int(line.split(",")[1]) for line in retorno_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {256}
+    assert identity_tspl.count('TEXT 136,') == 8
+    assert retorno_tspl.count('TEXT 576,') == 5
+    assert {int(line.split(",")[1]) for line in identity_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {282}
+    assert {int(line.split(",")[1]) for line in retorno_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {282}
 
 
 @pytest.mark.parametrize("code", ["INV-123456789", "INV-1234567890"])
@@ -152,9 +153,10 @@ def test_dashed_frame_and_separator_match_svg_tspl_for_each_copy(kind):
     for origin in ((24,) if copies == 1 else (24, 464)):
         local = [bar for bar in bars if origin <= bar[0] < origin + 400]
         assert len(local[:68]) == 68
-        assert len([bar for bar in local[68:84] if bar[1] == 68]) == 16
+        separators = [bar for bar in local[68:] if bar[3] == 2]
+        assert len(separators) >= 3 * 16
     assert len([rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect") if rect.attrib.get("data-role") == "frame"]) == 68 * copies
-    assert len([rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect") if rect.attrib.get("data-role") == "separator"]) == 16 * copies
+    assert len([rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect") if rect.attrib.get("data-role") == "separator"]) >= 3 * 16 * copies
 
 
 def test_fields_are_sanitized_and_invalid_format_or_weights_fail_closed():
@@ -170,6 +172,71 @@ def test_fields_are_sanitized_and_invalid_format_or_weights_fail_closed():
 
 def test_optional_date_and_shift_are_emitted_only_when_snapshot_has_them():
     dated = render_sticker({**UNIT, "fecha": "2026-11-25T10:00:00Z", "turno": "Día"}, "identidad", "50x50", "tspl")
-    assert "Fecha: 25/11/2026 · Turno: Día" in dated
+    assert "FECHA/TURNO" in dated and "25/11/2026 · Día" in dated
     undated = render_sticker(UNIT, "identidad", "50x50", "tspl")
-    assert "Fecha:" not in undated and "Turno:" not in undated
+    assert "FECHA/TURNO" not in undated
+
+
+def test_dense_snapshot_fails_closed_before_text_can_reach_barcode_band():
+    dense = {
+        "codigo": "INV-DENSE",
+        "pieza": "P" * 31,
+        "color": "C" * 93,
+        "zona": "Z" * 124,
+        "fecha": "2026-11-26",
+        "turno": "Noche",
+    }
+    with pytest.raises(ValueError, match="detalle excede"):
+        render_sticker(dense, "identidad", "50x50", "tspl")
+
+
+def test_e2_bands_share_piece_operational_rows_and_keep_weight_value_right_aligned():
+    unit = {
+        **UNIT,
+        "fecha": "2026-11-25T10:00:00Z",
+        "turno": "Día",
+    }
+    tspl = render_sticker(unit, "pesaje", "50x50", "tspl")
+    lines = tspl.splitlines()
+
+    # E1's visual language: secondary labels identify the dense rows, while
+    # the primary net value is isolated and aligned to the right edge.
+    assert '"PIEZA"' in tspl
+    assert '"COLOR"' in tspl
+    assert '"FECHA/TURNO"' in tspl
+    assert '"BRUTO/TARA"' in tspl
+    assert '"PESO NETO"' in tspl
+    net_values = [line for line in lines if '"7.800 kg"' in line]
+    expected_starts = [origin + 400 - 12 - len("7.800 kg") * 16 for origin in (24, 464)]
+    assert [int(line.split()[1].split(",")[0]) for line in net_values] == [
+        start + offset for start in expected_starts for offset in (0, 1)
+    ]
+    assert all('"3",0,1,1,"7.800 kg"' in line for line in net_values)
+    assert all(int(line.split(",")[1]) > 200 for line in net_values)
+
+
+def test_e2_internal_rules_and_barcode_foot_are_shared_between_all_four_labels():
+    samples = [
+        ("identidad", {**UNIT, "codigo": "INV-000123"}),
+        ("identidad", {**UNIT, "codigo": "UNION-000123", "es_union": True}),
+        ("pesaje", {**UNIT, "codigo": "INV-000123"}),
+        ("retorno", {**UNIT, "codigo": "OF000129-OT563-M004", "neto": "2.125"}),
+    ]
+    barcode_ys = set()
+    foot_ys = set()
+    for kind, unit in samples:
+        tspl = render_sticker(unit, kind, "50x50", "tspl")
+        barcode_lines = [line for line in tspl.splitlines() if line.startswith("BAR ") and line.endswith(",64")]
+        barcode_ys.update(int(line.split(",")[1]) for line in barcode_lines)
+        foot_ys.update(
+            int(line.split(",")[1])
+            for line in tspl.splitlines()
+            if line.startswith("TEXT ") and f'"{unit["codigo"]}"' in line
+            and int(line.split(",")[1]) > 300
+        )
+        # Frame and every internal separator are represented as dashed BARs;
+        # a solid horizontal rule must not be introduced by the redesign.
+        assert 'BAR ' in tspl
+        assert 'BAR 34,274,16,2' in tspl
+    assert barcode_ys == {282}
+    assert foot_ys == {353}

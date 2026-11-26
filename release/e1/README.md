@@ -6,7 +6,11 @@ El proceso E1 consulta `GET http://127.0.0.1:5050/api/balanza/status` y
 medición con `POST /api/balanza/lecturas/claim` usando propósito
 `INVENTARIO` y actor `ESTACION-1-INV`. El productor persiste el mismo
 `reading_id` con estado consumido, por lo que Producción y E1 no pueden
-confirmar el mismo ticket, incluso tras un reinicio. No abre COM4, no inicia
+confirmar el mismo ticket, incluso tras un reinicio. Al seleccionar una manga,
+E1 conserva el `reading_id` visible; si el siguiente intento aún trae el mismo
+ticket responde «Esperando una nueva lectura de la balanza» y no reclama el
+peso. Cuando el stream publica un `reading_id` nuevo, la captura puede
+reintentarse sin un umbral humano de cinco segundos. No abre COM4, no inicia
 otro lector y no detiene el servicio productivo.
 
 ## Identidad y configuración pendiente

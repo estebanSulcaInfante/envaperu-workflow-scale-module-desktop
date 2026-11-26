@@ -37,8 +37,8 @@ def _weight_kg(value) -> str:
         weight = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as error:
         raise SharedScaleReadError("La Estación 1 no entregó un peso en kg válido") from error
-    if not weight.is_finite() or weight <= 0:
-        raise SharedScaleReadError("La Estación 1 no entregó un peso positivo en kg")
+    if not weight.is_finite() or weight < 0:
+        raise SharedScaleReadError("La Estación 1 no entregó un peso válido en kg")
     return format(weight, ".3f")
 
 
@@ -58,14 +58,37 @@ class SharedProductionScaleReader:
         self._latest: dict | None = None
         self._last_captured_reading: str | None = None
         self._last_captured_code: str | None = None
+        self._start_requested = False
 
     @property
     def uses_serial(self) -> bool:
         return False
 
+    @property
+    def requires_print_arm(self) -> bool:
+        """E1 debe armar el siguiente pesaje con una lectura posterior."""
+        return True
+
     def start(self):
-        """Compatibilidad con ``MesaScaleReader``; nunca inicia un hilo COM."""
-        return False
+        """Pide al productor iniciar su listener una sola vez por arranque.
+
+        E1 solo usa la API local del productor. Nunca abre COM ni reinicia el
+        listener si ya está activo (hacerlo invalidaría el ticket vigente).
+        """
+        with self._lock:
+            if self._start_requested:
+                return False
+            self._start_requested = True
+        try:
+            status = self._get_json("/api/balanza/status")
+            if status.get("listening") is True:
+                return False
+            self._post_json("/api/balanza/iniciar-escucha", {})
+            return True
+        except SharedScaleReadError:
+            # El productor puede estar iniciando o no estar disponible todavía;
+            # el polling de la UI reflejará el estado sin bloquear el arranque.
+            return False
 
     def close(self):
         """No hay socket serial ni hilo que cerrar."""
@@ -137,12 +160,33 @@ class SharedProductionScaleReader:
             now = now.replace(tzinfo=timezone.utc)
         return max(0.0, (now.astimezone(timezone.utc) - received_at).total_seconds())
 
+    def current_ticket(self, *, allow_empty: bool = False) -> dict:
+        """Devuelve el ticket actual sin reclamarlo ni aplicar edad humana.
+
+        Es la referencia que se guarda al primer intento para impedir que una
+        lectura vieja se asigne accidentalmente a la manga recién elegida.
+        """
+        reading = self._read_remote()
+        if not (reading["connected"] and reading["listening"]):
+            raise SharedScaleReadError("La balanza de producción E1 no está conectada")
+        if not allow_empty and not reading["stable"]:
+            raise SharedScaleReadError("Espere una lectura estable en kg de Estación 1")
+        if allow_empty and not reading["reading_id"]:
+            return {**reading, "received_at": None}
+        if not reading["received_at_utc"] or not reading["reading_id"]:
+            raise SharedScaleReadError("Estación 1 no entregó identidad de medición")
+        received_at = _parse_utc(reading["received_at_utc"])
+        if reading["kg"] is None or Decimal(reading["kg"]) <= 0:
+            raise SharedScaleReadError("La Estación 1 no entregó un peso positivo en kg")
+        return {**reading, "received_at": received_at}
+
     def status(self) -> dict:
         try:
             reading = self._read_remote()
+            weight_positive = reading["kg"] is not None and Decimal(reading["kg"]) > 0
             available = bool(
                 reading["connected"] and reading["listening"] and reading["stable"]
-                and reading["kg"] and reading["received_at_utc"] and reading["reading_id"]
+                and weight_positive and reading["received_at_utc"] and reading["reading_id"]
             )
             received_at = _parse_utc(reading["received_at_utc"]) if reading["received_at_utc"] else None
             stale = received_at is None or (
@@ -150,8 +194,10 @@ class SharedProductionScaleReader:
                 and self._age_seconds(received_at) > self.freshness_seconds
             )
             available = available and not stale
-            message = "Balanza de producción E1 lista; captura fresca requerida." if available else (
-                "Lectura de Estación 1 vencida; espere una medición fresca." if stale
+            message = "Balanza de producción E1 lista; lectura en vivo." if available else (
+                "Esperando una nueva lectura de la balanza." if not reading["received_at_utc"] or not reading["reading_id"]
+                else "Espere una lectura estable en kg de Estación 1." if not reading["stable"] or not weight_positive
+                else "Lectura de Estación 1 vencida; espere una medición fresca." if stale
                 else "Estación 1 conectada; espere una lectura estable en kg."
             )
             reading = {**reading, "received_at_utc": received_at.isoformat().replace("+00:00", "Z") if received_at else None}
@@ -162,8 +208,8 @@ class SharedProductionScaleReader:
                 "nombre": self.station_name,
                 "disponible": available,
                 "base": "KG",
-                "kg": reading["kg"] if available else None,
-                "kg_en_vivo": reading["kg"] if available else None,
+                "kg": reading["kg"],
+                "kg_en_vivo": reading["kg"],
                 "estable": reading["stable"],
                 "mensaje": message,
                 "reading_id": reading["reading_id"],
@@ -180,21 +226,18 @@ class SharedProductionScaleReader:
                 "received_at_utc": None, "source": "PESAJE-PLANTA-01/shared-read-only",
             }
 
-    def snapshot_for(self, code: str, *, ttl_seconds: int = 30) -> dict:
-        reading = self._read_remote()
-        if not (reading["connected"] and reading["listening"]):
-            raise SharedScaleReadError("La balanza de producción E1 no está conectada")
-        if not reading["stable"]:
-            raise SharedScaleReadError("Espere una lectura estable en kg de Estación 1")
-        if not reading["received_at_utc"] or not reading["reading_id"]:
-            raise SharedScaleReadError("Estación 1 no entregó identidad de medición fresca")
-        received_at = _parse_utc(reading["received_at_utc"])
+    def snapshot_for(self, code: str, *, ttl_seconds: int = 30,
+                     after_reading_id: str | None = None) -> dict:
+        reading = self.current_ticket()
+        received_at = reading["received_at"]
         if (
             self.freshness_seconds is not None
             and self._age_seconds(received_at) > self.freshness_seconds
         ):
             raise SharedScaleReadError("La lectura de Estación 1 caducó; repita con una medición fresca")
         token_reading_id = str(reading["reading_id"])
+        if after_reading_id and token_reading_id == str(after_reading_id):
+            raise SharedScaleReadError("Esperando una nueva lectura de la balanza.")
         with self._lock:
             if (token_reading_id == self._last_captured_reading
                     and code != self._last_captured_code):

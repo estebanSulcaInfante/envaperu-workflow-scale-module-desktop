@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS mesa_scale_captures (
     reading_id TEXT,
     source TEXT
 );
+CREATE TABLE IF NOT EXISTS mesa_scale_arms (
+    codigo TEXT PRIMARY KEY,
+    reading_id TEXT NOT NULL UNIQUE,
+    armed_at TEXT NOT NULL
+);
 """
 
 _SEED_UNITS = (
@@ -298,10 +303,57 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
                 known = None
         if known is None:
             raise MesaPilotError(f"No existe la manga {code}", 404)
-        try:
-            capture = reader.snapshot_for(code)
-        except ValueError as error:
-            raise MesaPilotError(str(error), 409)
+        requires_print_arm = bool(getattr(reader, "requires_print_arm", False))
+        arm = None
+        if requires_print_arm:
+            try:
+                ticket = reader.current_ticket(allow_empty=True)
+            except ValueError as error:
+                raise MesaPilotError(str(error), 409)
+            reading_id = str(ticket.get("reading_id") or "")
+            existing = connection.execute(
+                "SELECT token, codigo, kg, base, captured_at, expires_at, reading_id, source "
+                "FROM mesa_scale_captures WHERE reading_id = ?",
+                (reading_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing["codigo"] != code:
+                    raise MesaPilotError("La lectura ya fue capturada para otra manga", 409)
+                return jsonify(**dict(existing), replayed=True), 200
+            arm = connection.execute(
+                "SELECT codigo, reading_id FROM mesa_scale_arms WHERE codigo = ?", (code,)
+            ).fetchone()
+            if arm is None:
+                other_arm = connection.execute(
+                    "SELECT codigo FROM mesa_scale_arms WHERE reading_id = ?", (reading_id,)
+                ).fetchone()
+                if other_arm is not None and other_arm["codigo"] != code:
+                    # Solo hay un operador en la mesa: cambiar de manga antes
+                    # de una nueva lectura reemplaza el armado sin consumirla.
+                    connection.execute(
+                        "DELETE FROM mesa_scale_arms WHERE codigo = ?", (other_arm["codigo"],)
+                    )
+                try:
+                    connection.execute(
+                        "INSERT INTO mesa_scale_arms (codigo, reading_id, armed_at) VALUES (?, ?, ?)",
+                        (code, reading_id, _utc_now()),
+                    )
+                except sqlite3.IntegrityError:
+                    other_arm = connection.execute(
+                        "SELECT codigo FROM mesa_scale_arms WHERE reading_id = ?", (reading_id,)
+                    ).fetchone()
+                    if other_arm is not None and other_arm["codigo"] != code:
+                        raise MesaPilotError("La lectura está preparada para otra manga", 409)
+                raise MesaPilotError("Esperando una nueva lectura de la balanza.", 409)
+            try:
+                capture = reader.snapshot_for(code, after_reading_id=arm["reading_id"])
+            except ValueError as error:
+                raise MesaPilotError(str(error), 409)
+        else:
+            try:
+                capture = reader.snapshot_for(code)
+            except ValueError as error:
+                raise MesaPilotError(str(error), 409)
         existing = connection.execute(
             "SELECT token, codigo, kg, base, captured_at, expires_at, reading_id, source "
             "FROM mesa_scale_captures WHERE reading_id = ?",
@@ -332,6 +384,8 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
             if existing["codigo"] != code:
                 raise MesaPilotError("La lectura ya fue capturada para otra manga", 409)
             return jsonify(**dict(existing), replayed=True), 200
+        if requires_print_arm:
+            connection.execute("DELETE FROM mesa_scale_arms WHERE codigo = ?", (code,))
         return jsonify(
             token=capture["token"], codigo=code, kg=capture["kg"], base=capture["base"],
             reading_id=capture.get("reading_id"), source=capture.get("source"),

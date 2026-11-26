@@ -48,6 +48,8 @@ def test_four_station_two_labels_use_exact_code128_identity(kind, code, title, e
     assert tspl.startswith("SIZE 109 mm, 50 mm\r\n")
     assert tspl.count("PRINT 1,1") == 1
     assert tspl.count(f'"{code}"') >= expected_copies * 2
+    # The document type is now only emitted in the bold footer (two native
+    # TEXT commands per copy), leaving the header reserved for the literal ID.
     assert tspl.count(f'"{title}"') == expected_copies * 2
     assert svg.attrib["width"] == ("50mm" if expected_copies == 1 else "109mm")
     assert svg.attrib["height"] == "50mm"
@@ -107,10 +109,12 @@ def test_repesaje_fifth_variant_remains_code128_and_two_up():
     unit = {"codigo": "OF000129-OT563-M004", "pieza": "TOLVA MINERO POWER", "color": "VERDE SÓLIDO", "bruto": "8.100", "tara": "0.100", "neto": "8.000"}
     tspl = render_sticker(unit, "repesaje", "50x50", "tspl", strict_qr=True)
     assert "QRCODE" not in tspl
-    assert tspl.count('TEXT 72,33,"3"') == 1
-    assert tspl.count('TEXT 92,78,"2"') == 1
+    assert tspl.count('TEXT 72,16,"3"') == 1
+    assert tspl.count('TEXT 512,16,"3"') == 1
     assert tspl.count("PRINT 1,1") == 1
-    assert "BAR 102,250,2,64" in tspl
+    assert "BAR 102,272,2,64" in tspl
+    assert '"BRUTO/TARA"' in tspl
+    assert '"PESO NETO"' in tspl
 
 
 def test_long_human_snapshots_keep_eight_identity_rows_and_seven_return_rows():
@@ -126,8 +130,8 @@ def test_long_human_snapshots_keep_eight_identity_rows_and_seven_return_rows():
     retorno_tspl = render_sticker(retorno, "retorno", "50x50", "tspl")
     assert identity_tspl.count('TEXT 136,') == 8
     assert retorno_tspl.count('TEXT 576,') == 5
-    assert {int(line.split(",")[1]) for line in identity_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {282}
-    assert {int(line.split(",")[1]) for line in retorno_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {282}
+    assert {int(line.split(",")[1]) for line in identity_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {272}
+    assert {int(line.split(",")[1]) for line in retorno_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {272}
 
 
 @pytest.mark.parametrize("code", ["INV-123456789", "INV-1234567890"])
@@ -237,6 +241,70 @@ def test_e2_internal_rules_and_barcode_foot_are_shared_between_all_four_labels()
         # Frame and every internal separator are represented as dashed BARs;
         # a solid horizontal rule must not be introduced by the redesign.
         assert 'BAR ' in tspl
-        assert 'BAR 34,274,16,2' in tspl
-    assert barcode_ys == {282}
-    assert foot_ys == {353}
+        assert 'BAR 34,264,16,2' in tspl
+    assert barcode_ys == {272}
+    assert foot_ys == {343}
+
+
+@pytest.mark.parametrize(
+    "kind, unit, document_type, copies",
+    [
+        ("identidad", {**UNIT, "codigo": "INV-000123"}, "MANGA HUÉRFANA", 1),
+        ("identidad", {**UNIT, "codigo": "UNION-000123", "es_union": True}, "UNIÓN DE MANGAS", 1),
+        ("identidad", {**UNIT, "codigo": "INV-RESERVADA", "estado": "RESERVADA"}, "IDENTIDAD DE MANGA", 1),
+        ("pesaje", {**UNIT, "codigo": "INV-000123"}, "PESAJE DE INVENTARIO", 2),
+        ("retorno", {**UNIT, "codigo": "OF000129-OT563-M004", "neto": "2.125"}, "RETORNO DE ARMADO", 2),
+        ("repesaje", {**UNIT, "codigo": "OF000129-OT563-M004"}, "REPESAJE DE INVENTARIO", 2),
+    ],
+)
+def test_document_type_is_white_on_black_footer_without_covering_barcode_or_id(
+    kind, unit, document_type, copies
+):
+    tspl = render_sticker(unit, kind, "50x50", "tspl", strict_qr=True)
+    svg = ET.fromstring(render_sticker(unit, kind, "50x50", "svg", strict_qr=True))
+
+    reverse = [
+        tuple(map(int, match.groups()))
+        for line in tspl.splitlines()
+        if (match := re.match(r"REVERSE (\d+),(\d+),(\d+),(\d+)$", line))
+    ]
+    assert len(reverse) == copies
+    for reverse_origin, y, width, height in reverse:
+        assert reverse_origin in ((34,) if copies == 1 else (34, 474))
+        assert (y, width, height) == (366, 380, 29)
+    document_text_indices = [
+        index for index, line in enumerate(tspl.splitlines())
+        if line.startswith("TEXT ") and ',370,"2",0,1,1,"' in line and f'"{document_type}"' in line
+    ]
+    reverse_indices = [
+        index for index, line in enumerate(tspl.splitlines()) if line.startswith("REVERSE ")
+    ]
+    assert len(document_text_indices) == copies * 2
+    assert tspl.count(f'"{document_type}"') == copies * 2
+    for copy_index, reverse_index in enumerate(reverse_indices):
+        previous_reverse = reverse_indices[copy_index - 1] if copy_index else -1
+        assert [
+            text_index for text_index in document_text_indices
+            if previous_reverse < text_index < reverse_index
+        ] == document_text_indices[copy_index * 2 : copy_index * 2 + 2]
+
+    footer_rects = [
+        node for node in svg.iter("{http://www.w3.org/2000/svg}rect")
+        if node.attrib.get("data-role") == "document-footer"
+    ]
+    assert len(footer_rects) == copies
+    footer_texts = [
+        node for node in svg.iter("{http://www.w3.org/2000/svg}text")
+        if node.text == document_type and int(node.attrib["y"]) >= 370
+    ]
+    assert len(footer_texts) == copies
+    assert all(node.attrib.get("fill") == "white" for node in footer_texts)
+    assert all(node.attrib.get("font-size") == "20" for node in footer_texts)
+
+    # Code128 remains in its own 64-dot scan band and the literal ID stays
+    # below it, outside the reversed document-type footer.
+    barcode_lines = [line for line in tspl.splitlines() if line.startswith("BAR ") and line.endswith(",64")]
+    assert barcode_lines
+    assert all(int(line.split(",")[1]) in {250, 272} for line in barcode_lines)
+    assert all(int(line.split(",")[1]) + 64 <= 336 for line in barcode_lines)
+    assert any(f'"{unit["codigo"]}"' in line and int(line.split(",")[1]) in {333, 343} for line in tspl.splitlines() if line.startswith("TEXT "))

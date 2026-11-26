@@ -24,11 +24,14 @@ FRAME_GAP_DOTS = 8
 FRAME_STROKE_DOTS = 2
 BARCODE_QUIET_MODULES = 10
 BARCODE_FRAME_INSET_DOTS = 3
-BODY_START_Y = 112
-BARCODE_Y = 282
+BODY_START_Y = 64
+BARCODE_Y = 272
 BARCODE_HEIGHT = 64
-BARCODE_BODY_RULE_Y = 274
-BARCODE_FOOT_Y = 353
+BARCODE_BODY_RULE_Y = 264
+BARCODE_FOOT_Y = 343
+DOCUMENT_FOOTER_Y = 366
+DOCUMENT_FOOTER_HEIGHT = 29
+DOCUMENT_FOOTER_TEXT_Y = 370
 
 # Code 128-B patterns, shared with the 25/11 gallery sample.
 _CODE128_B_PATTERNS = [
@@ -95,11 +98,15 @@ def _is_union(unit):
     return unit.get("es_union") is True or str(unit.get("codigo") or "").upper().startswith("UNION-")
 
 
-def _date_and_shift(unit):
+def _date_and_shift(unit, *, preserve_missing_shift=False):
     date = str(unit.get("fecha") or "").replace("T", " ").split(" ")[0]
     if len(date) == 10 and date[4] == "-":
         date = f"{date[8:10]}/{date[5:7]}/{date[0:4]}"
     turno = _safe_text(unit.get("turno")) if unit.get("turno") else ""
+    if preserve_missing_shift and date:
+        return f"{date} · {turno or 'SIN TURNO'}"
+    if preserve_missing_shift and not date and not turno:
+        return "SIN TURNO"
     if date and turno:
         return f"{date} · {turno}"
     return date or turno
@@ -148,7 +155,7 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             job.append(f"BAR {x},{y},{width},{height}")
             ET.SubElement(group, "rect", x=str(x - origin), y=str(y), width=str(width), height=str(height), fill="black", attrib={"data-role": "frame"})
 
-        def line(x, y, value, scale=1, *, centered=False, right_aligned=False, font="2", bold=False):
+        def line(x, y, value, scale=1, *, centered=False, right_aligned=False, font="2", bold=False, fill="black", svg_size=None):
             value = _safe_text(value)
             advance = {"0": 6, "1": 8, "2": 12, "3": 16}.get(font, 12)
             width = len(value) * advance * scale
@@ -162,9 +169,9 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             job.append(command)
             if bold:
                 job.append(f'TEXT {print_x + 1},{y},"{font}",0,{scale},{scale},"{value}"')
-            svg_font_size = {"0": 12, "1": 14, "2": 17, "3": 24}.get(font, 17) * scale
+            svg_font_size = (svg_size or {"0": 12, "1": 14, "2": 17, "3": 24}.get(font, 17)) * scale
             svg_baseline = {"0": 10, "1": 11, "2": 17, "3": 20}.get(font, 17) * scale
-            item = ET.SubElement(group, "text", x=str(x - origin), y=str(y + svg_baseline), fill="black", attrib={"font-family": "monospace", "font-size": str(svg_font_size)})
+            item = ET.SubElement(group, "text", x=str(x - origin), y=str(y + svg_baseline), fill=fill, attrib={"font-family": "monospace", "font-size": str(svg_font_size)})
             if centered:
                 item.set("text-anchor", "middle")
             elif right_aligned:
@@ -183,44 +190,6 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
                     job.append(f"BAR {x},{rule_y},{width},{height}")
                     ET.SubElement(group, "rect", x=str(x - origin), y=str(rule_y), width=str(width), height=str(height), fill="black", attrib={"data-role": "separator"})
 
-        if kind == "repesaje":
-            # Fifth variant: keep the deployed specimen as a compatibility
-            # fixture while the four E2 review labels use the new bands.
-            for x, y, width, height in _separator_segments(origin, 68):
-                job.append(f"BAR {x},{y},{width},{height}")
-                ET.SubElement(group, "rect", x=str(x - origin), y=str(y), width=str(width), height=str(height), fill="black", attrib={"data-role": "separator"})
-
-            def legacy_line(x, y, value, scale=1, *, centered=False, font="2", bold=False):
-                value = _safe_text(value)
-                advance = 16 if font == "3" else 12
-                print_x = x - len(value) * advance * scale // 2 if centered else x
-                job.append(f'TEXT {print_x},{y},"{font}",0,{scale},{scale},"{value}"')
-                if bold:
-                    job.append(f'TEXT {print_x + 1},{y},"{font}",0,{scale},{scale},"{value}"')
-                svg_font_size = 12 if font == "0" else (24 if font == "3" else 20) * scale
-                item = ET.SubElement(group, "text", x=str(x - origin), y=str(y + (10 if font == "0" else 17 * scale)), fill="black", attrib={"font-family": "monospace", "font-size": str(svg_font_size)})
-                if centered:
-                    item.set("text-anchor", "middle")
-                if bold:
-                    item.set("font-weight", "700")
-                item.text = value
-
-            legacy_line(center, 33, code, centered=True, font="3")
-            legacy_line(center, 78, "REPESAJE DE INVENTARIO", centered=True, font="2")
-            legacy_line(origin + 10, 104, f"Pieza: {unit.get('pieza', '')}", scale=6, font="0")
-            legacy_line(origin + 10, 124, f"Color: {unit.get('color', '')}", scale=6, font="0")
-            date = str(unit.get("fecha") or "").replace("T", " ").split(" ")[0]
-            if len(date) == 10 and date[4] == "-":
-                date = f"{date[8:10]}/{date[5:7]}/{date[0:4]}"
-            legacy_line(origin + 10, 144, f"Fecha: {date} · Turno: {unit.get('turno') or 'SIN TURNO'}", scale=6, font="0")
-            legacy_line(origin + 10, 164, f"Bruto: {unit['bruto']} kg  Tara: {unit['tara']} kg", scale=6, font="0")
-            legacy_line(origin + 10, 218, f"NETO: {unit['neto']} kg", scale=6, font="0")
-            for bar_x, bar_y, bar_width, bar_height in _code128_b_bars(code, origin):
-                job.append(f"BAR {bar_x},{bar_y},{bar_width},{bar_height}")
-                ET.SubElement(group, "rect", x=str(bar_x - origin), y=str(bar_y), width=str(bar_width), height=str(bar_height), fill="black")
-            legacy_line(center, 333, code, centered=True, font="2")
-            return
-
         inventory_identity = code.upper().startswith("INV-")
         if kind == "identidad" and _is_union(unit):
             title = "UNIÓN DE MANGAS"
@@ -235,7 +204,6 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
         else:
             raise ValueError("El código de manga no cabe en la cabecera de 50 × 50 mm")
         line(center, 16, code, centered=True, font=header_font, bold=True)
-        line(center, 53, title, centered=True, font="2", bold=True)
 
         # The body follows the E1 band language: compact secondary labels,
         # shared operational rows, then a dedicated weight band. Values are
@@ -245,10 +213,10 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             product_rows.extend(_field_rows(label, unit.get(field)))
         context_rows = []
         context_rows.extend(_field_rows("ZONA", unit.get("zona")))
-        if snapshot := _date_and_shift(unit):
+        if snapshot := _date_and_shift(unit, preserve_missing_shift=kind == "repesaje"):
             context_rows.extend(_field_rows("FECHA/TURNO", snapshot))
         weight_rows = []
-        if kind == "pesaje":
+        if kind in {"pesaje", "repesaje"}:
             weight_rows.extend(_field_rows("BRUTO/TARA", f"{unit['bruto']} / {unit['tara']} kg"))
 
         all_rows = [*product_rows, *context_rows, *weight_rows]
@@ -257,7 +225,7 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             raise ValueError("El detalle excede el área imprimible de 50 × 50 mm")
 
         y = BODY_START_Y
-        row_rule_ys = [45, 79]
+        row_rule_ys = [45]
 
         def render_rows(rows):
             nonlocal y
@@ -278,10 +246,10 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             y += 10
         render_rows(weight_rows)
 
-        if kind in {"pesaje", "retorno"}:
+        if kind in {"pesaje", "repesaje", "retorno"}:
             # The net label stays left while its value uses a larger, right
             # aligned type, matching the E1 composition and avoiding overlap.
-            net_y = max(y + 8, 240)
+            net_y = max(y + 8, 224)
             row_rule_ys.append(net_y - 4)
             line(margin, net_y, "PESO NETO", font="1", bold=True)
             line(right, net_y - 2, f"{unit['neto']} kg", font="3", right_aligned=True, bold=True)
@@ -299,6 +267,9 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
             job.append(f"BAR {bar_x},{bar_y},{bar_width},{bar_height}")
             ET.SubElement(group, "rect", x=str(bar_x - origin), y=str(bar_y), width=str(bar_width), height=str(bar_height), fill="black", attrib={"data-role": "barcode"})
         line(center, BARCODE_FOOT_Y, code, centered=True, font="2", bold=True)
+        ET.SubElement(group, "rect", x="10", y=str(DOCUMENT_FOOTER_Y), width="380", height=str(DOCUMENT_FOOTER_HEIGHT), fill="black", attrib={"data-role": "document-footer"})
+        line(center, DOCUMENT_FOOTER_TEXT_Y, title, centered=True, font="2", bold=True, fill="white", svg_size=20)
+        job.append(f"REVERSE {origin + 10},{DOCUMENT_FOOTER_Y},380,{DOCUMENT_FOOTER_HEIGHT}")
 
     for origin in LABEL_ORIGINS if two_up else (24,):
         render_copy(origin)

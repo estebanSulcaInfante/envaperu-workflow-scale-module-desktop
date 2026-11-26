@@ -285,9 +285,10 @@ def test_reweigh_sticker_has_code128_and_generic_code_route_cannot_forge_it(clie
         "neto": "8.000",
     }
     tspl = render_sticker(unit, "repesaje", "50x50", "tspl")
-    assert 'BAR 102,250,2,64' in tspl
-    assert 'TEXT 72,33,"3"' in tspl
-    assert 'TEXT 92,78,"2"' in tspl
+    assert 'BAR 102,272,2,64' in tspl
+    assert 'TEXT 72,16,"3"' in tspl
+    assert 'TEXT 92,370,"2"' in tspl
+    assert 'REVERSE 34,366,380,29' in tspl
     assert '"OF000129-OT563-M004"' in tspl
     generic = client.post(
         "/api/mesa/inventario/etiquetas/OF000129-OT563-M004/repesaje/print",
@@ -310,3 +311,22 @@ def test_reweigh_code128_does_not_require_qr_label_in_central_strict_mode():
     )
     assert "REPESAJE DE INVENTARIO" in tspl
     assert "QRCODE" not in tspl
+
+
+def test_reweigh_preserves_missing_shift_snapshot_fallback():
+    unit = {
+        "codigo": "OF000129-OT563-M004",
+        "pieza": "TOLVA MINERO POWER",
+        "color": "VERDE SÓLIDO",
+        "bruto": "8.100",
+        "tara": "0.100",
+        "neto": "8.000",
+        "fecha": "2026-11-25T10:00:00Z",
+        "turno": None,
+    }
+    dated = render_sticker(unit, "repesaje", "50x50", "tspl")
+    assert "25/11/2026 · SIN TURNO" in dated
+
+    unit.pop("fecha")
+    undated = render_sticker(unit, "repesaje", "50x50", "tspl")
+    assert '"SIN TURNO"' in undated

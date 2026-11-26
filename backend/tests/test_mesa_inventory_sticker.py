@@ -1,4 +1,5 @@
 import re
+from math import gcd
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -126,3 +127,49 @@ def test_long_human_snapshots_keep_eight_identity_rows_and_seven_return_rows():
     assert retorno_tspl.count('TEXT 498,') == 6
     assert {int(line.split(",")[1]) for line in identity_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {276}
     assert {int(line.split(",")[1]) for line in retorno_tspl.splitlines() if line.startswith("BAR ") and ",64" in line} == {256}
+
+
+@pytest.mark.parametrize("code", ["INV-123456789", "INV-1234567890"])
+def test_code128_quiet_zone_is_symmetric_for_13_and_14_character_ids(code):
+    unit = {**UNIT, "codigo": code}
+    tspl = render_sticker(unit, "pesaje", "50x50", "tspl", strict_qr=True)
+    for origin in (24, 464):
+        bars = [bar for bar in bars_at(tspl, origin=origin) if origin <= bar[0] < origin + 400]
+        module = gcd(*(bar[2] for bar in bars))
+        left = min(x for x, _, _, _ in bars) - origin
+        right = origin + 400 - max(x + width for x, _, width, _ in bars)
+        assert abs(left - right) <= 1  # integer-dot centering when total width is odd
+        assert left >= 10 * module + 3
+
+
+@pytest.mark.parametrize("kind", ["identidad", "pesaje", "retorno"])
+def test_dashed_frame_and_separator_match_svg_tspl_for_each_copy(kind):
+    unit = UNIT if kind != "retorno" else {**UNIT, "neto": "2.125"}
+    tspl = render_sticker(unit, kind, "50x50", "tspl")
+    svg = ET.fromstring(render_sticker(unit, kind, "50x50", "svg"))
+    copies = 1 if kind == "identidad" else 2
+    bars = [tuple(map(int, match.groups())) for line in tspl.splitlines() if (match := re.match(r"BAR (\d+),(\d+),(\d+),(\d+)$", line))]
+    for origin in ((24,) if copies == 1 else (24, 464)):
+        local = [bar for bar in bars if origin <= bar[0] < origin + 400]
+        assert len(local[:68]) == 68
+        assert len([bar for bar in local[68:84] if bar[1] == 68]) == 16
+    assert len([rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect") if rect.attrib.get("data-role") == "frame"]) == 68 * copies
+    assert len([rect for rect in svg.iter("{http://www.w3.org/2000/svg}rect") if rect.attrib.get("data-role") == "separator"]) == 16 * copies
+
+
+def test_fields_are_sanitized_and_invalid_format_or_weights_fail_closed():
+    injected = render_sticker({**UNIT, "pieza": 'Pieza"\nPRINT 7,1'}, "pesaje", "50x50", "tspl")
+    assert not re.search(r"^PRINT 7,1$", injected, re.M)
+    with pytest.raises(ValueError, match="Formato"):
+        render_sticker(UNIT, "pesaje", "A4", "tspl")
+    with pytest.raises(ValueError, match="Primero registre"):
+        render_sticker({**UNIT, "neto": None}, "pesaje", "50x50", "tspl")
+    with pytest.raises(ValueError, match="Primero registre"):
+        render_sticker({**UNIT, "neto": None}, "retorno", "50x50", "tspl")
+
+
+def test_optional_date_and_shift_are_emitted_only_when_snapshot_has_them():
+    dated = render_sticker({**UNIT, "fecha": "2026-11-25T10:00:00Z", "turno": "Día"}, "identidad", "50x50", "tspl")
+    assert "Fecha: 25/11/2026 · Turno: Día" in dated
+    undated = render_sticker(UNIT, "identidad", "50x50", "tspl")
+    assert "Fecha:" not in undated and "Turno:" not in undated

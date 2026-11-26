@@ -22,7 +22,8 @@ FRAME_BOTTOM = 398
 FRAME_DASH_DOTS = 16
 FRAME_GAP_DOTS = 8
 FRAME_STROKE_DOTS = 2
-BARCODE_QUIET_ZONE_DOTS = 24  # 10 modules per side plus frame inset
+BARCODE_QUIET_MODULES = 10
+BARCODE_FRAME_INSET_DOTS = 3
 
 # Code 128-B patterns, shared with the 25/11 gallery sample.
 _CODE128_B_PATTERNS = [
@@ -37,10 +38,16 @@ def _code128_b_bars(value, origin, y=250, height=64):
     checksum = (104 + sum(code * (index + 1) for index, code in enumerate(data))) % 103
     symbols = [_CODE128_B_PATTERNS[index] for index in [104, *data, checksum, 106]]
     one_dot_width = sum(sum(int(digit) for digit in symbol) for symbol in symbols)
-    module = 2 if one_dot_width * 2 + BARCODE_QUIET_ZONE_DOTS <= LABEL_WIDTH_DOTS else 1
-    total_width = one_dot_width * module
-    if total_width + BARCODE_QUIET_ZONE_DOTS > LABEL_WIDTH_DOTS:
+    module = next(
+        (candidate for candidate in (2, 1)
+         if one_dot_width * candidate
+         + 2 * (BARCODE_QUIET_MODULES * candidate + BARCODE_FRAME_INSET_DOTS)
+         <= LABEL_WIDTH_DOTS),
+        None,
+    )
+    if module is None:
         raise ValueError("El código de manga excede el ancho imprimible de 50 × 50 mm")
+    total_width = one_dot_width * module
     cursor = origin + (LABEL_WIDTH_DOTS - total_width) // 2
     bars = []
     for symbol in symbols:
@@ -174,6 +181,16 @@ def render_sticker(unit, kind, media, output, *, strict_qr=False):
         for field in ("pieza", "color", "zona"):
             if unit.get(field):
                 body_lines.extend((part, 1) for part in textwrap.wrap(_safe_text(unit[field]), width=29))
+        date = str(unit.get("fecha") or "").replace("T", " ").split(" ")[0]
+        if len(date) == 10 and date[4] == "-":
+            date = f"{date[8:10]}/{date[5:7]}/{date[0:4]}"
+        turno = _safe_text(unit.get("turno")) if unit.get("turno") else ""
+        if date and turno:
+            body_lines.append((f"Fecha: {date} · Turno: {turno}", 1))
+        elif date:
+            body_lines.append((f"Fecha: {date}", 1))
+        elif turno:
+            body_lines.append((f"Turno: {turno}", 1))
         if kind == "pesaje":
             body_lines.extend(((f"Bruto {unit['bruto']} kg", 1), (f"Tara {unit['tara']} kg", 1)))
         if kind in {"pesaje", "retorno"}:

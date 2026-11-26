@@ -59,10 +59,13 @@ describe('MesaInventory', () => {
     expect(screen.getByLabelText('Peso bruto (kg)').value).toBe('10,000');
   });
 
-  it('etiqueta PENDIENTE_REPESAJE como reaparecida aunque no tenga flag adicional', async () => {
+  it.each([
+    ['local', { estado: 'PENDIENTE_REPESAJE' }],
+    ['central', { estado: 'PENDIENTE_PESAJE', reaparecida: true }],
+  ])('reconoce una manga reaparecida en la cola %s', async (_, registro) => {
     const reaparecida = {
       ...state,
-      pendientes: [{ codigo: 'MESA-REAP-001', articulo: 'A1', zona: 'Z2', estado: 'PENDIENTE_REPESAJE', bruto: '', tara: '0', neto: null }],
+      pendientes: [{ codigo: 'MESA-REAP-001', articulo: 'A1', zona: 'Z2', ...registro, bruto: '', tara: '0', neto: null }],
     };
     const fetcher = vi.fn((url) => url.endsWith('/estado') ? answer(reaparecida) : answer({}));
     stubFetch(fetcher);

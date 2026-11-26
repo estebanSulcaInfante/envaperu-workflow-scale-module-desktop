@@ -145,7 +145,16 @@ def bind_central(app, central):
         if path not in {"/state", "/receive", "/unions"} and not path.startswith("/inventario/"):
             raise CentralError("Operación de estación desconocida.", 404)
         if request.method == "GET":
-            result, status = central.call("GET", quote(path, safe="/"))
+            query = request.args.to_dict(flat=True)
+            if path == "/inventario/estado":
+                if query and query != {"vista": "pendientes"}:
+                    raise CentralError("Parámetro de vista no reconocido.", 400)
+            elif query:
+                raise CentralError("Parámetros no reconocidos para esta consulta.", 400)
+            forward_path = path
+            if path == "/inventario/estado" and query.get("vista") == "pendientes":
+                forward_path += "?vista=pendientes"
+            result, status = central.call("GET", quote(forward_path, safe="/?=&"))
         else:
             data = request.get_json(silent=True) or {}
             if not isinstance(data, dict) or "captura" in data:

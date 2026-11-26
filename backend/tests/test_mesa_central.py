@@ -88,3 +88,20 @@ def test_reweigh_contract_is_forwarded_with_server_attested_capture(tmp_path):
     assert "captura" in body and body["captura"]["codigo"] == "OF000129-OT563-M004"
     assert "scale_token" not in body
     assert key is not None
+
+
+def test_pending_state_query_is_forwarded_only_on_inventory_state_path(tmp_path):
+    station = Central()
+    app = create_app(tmp_path / "pending-view.sqlite3", scale_reader=MesaScaleReader(None, configured=False), central=station)
+    bind_central(app, station)
+    client = app.test_client()
+
+    response = client.get("/api/mesa/inventario/estado?vista=pendientes")
+    assert response.status_code == 200
+    assert station.calls[-1][:2] == ("GET", "/inventario/estado?vista=pendientes")
+
+    before = len(station.calls)
+    assert client.get("/api/mesa/inventario/estado?vista=todo").status_code == 400
+    assert len(station.calls) == before
+    assert client.get("/api/mesa/inventario/sesiones-repesaje?vista=pendientes").status_code == 400
+    assert len(station.calls) == before

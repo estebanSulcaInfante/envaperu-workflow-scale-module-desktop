@@ -59,6 +59,7 @@ def station_app(database, reader_address=None, scale_port=None, *, scale_unconfi
                 or path.startswith("/api/mesa/balanza/")
                 or path.startswith("/assets/")
                 or path.startswith("/api/mesa/inventario/")
+                or (request.method == "GET" and path == "/api/mesa/printer/status")
             )
             if not allowed:
                 abort(404)

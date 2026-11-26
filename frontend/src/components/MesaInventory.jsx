@@ -24,7 +24,7 @@ const MODE_COPY = {
   },
   mesa: {
     title: 'Inventario de mesa',
-    subtitle: 'Pesaje de pendientes y altas individuales',
+    subtitle: 'Pesaje y repesaje de mangas',
   },
   revision: {
     title: 'Revisión de faltantes',
@@ -391,7 +391,8 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const [reweighCatalog, setReweighCatalog] = useState({ sesiones: [], zonas: [] });
   const [reweighSessionId, setReweighSessionId] = useState('');
   const [reweighZone, setReweighZone] = useState('');
-  const [reweighScanner, setReweighScanner] = useState('');
+  const [pendingContextScan, setPendingContextScan] = useState('');
+  const [pendingContextDisplay, setPendingContextDisplay] = useState('');
   const [reweighCandidate, setReweighCandidate] = useState(null);
   const [reweighGross, setReweighGross] = useState('');
   const [reweighTare, setReweighTare] = useState('0');
@@ -413,7 +414,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const [sessionFeedback, setSessionFeedback] = useState('');
   const isDesktop = !lanMode;
   const scanRef = useRef(null);
-  const reweighScanRef = useRef(null);
   const operationKeys = useRef(new Map());
   const { notices, notify, dismiss } = useMesaNotices();
 
@@ -450,10 +450,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
   };
   const focusScanner = useCallback(
     () => window.setTimeout(() => scanRef.current?.focus(), 0),
-    [],
-  );
-  const focusReweighScanner = useCallback(
-    () => window.setTimeout(() => reweighScanRef.current?.focus(), 0),
     [],
   );
 
@@ -526,9 +522,9 @@ export default function MesaInventory({ initialView = 'c66' }) {
   }, [view]);
   useEffect(() => {
     if (view !== 'mesa' || !reweighSessionId || !reweighZone) return undefined;
-    focusReweighScanner();
+    focusScanner();
     return undefined;
-  }, [view, reweighSessionId, reweighZone, focusReweighScanner]);
+  }, [view, reweighSessionId, reweighZone, focusScanner]);
   const selectedZoneName =
     state.zonas.find((item) => item.id === zone)?.nombre || zone || 'Sin zona';
   const net = useMemo(() => {
@@ -569,9 +565,9 @@ export default function MesaInventory({ initialView = 'c66' }) {
     return !query || JSON.stringify(item).toUpperCase().includes(query);
   });
 
-  const scanReweighCandidate = async (event) => {
-    event?.preventDefault();
-    if (!reweighSessionId || !reweighZone || !reweighScanner.trim() || reweighBusy) return;
+  const resolveReweighCandidate = async (rawValue) => {
+    const raw = String(rawValue || '').trim();
+    if (!reweighSessionId || !reweighZone || !raw || reweighBusy) return false;
     setReweighBusy(true);
     setReweighResult(null);
     if (reweighCandidate) clearKey(`repesaje-captura:${reweighCandidate.codigo}`);
@@ -583,17 +579,21 @@ export default function MesaInventory({ initialView = 'c66' }) {
     try {
       const candidate = await callInventory('/repesaje-candidato', {
         method: 'POST',
-        body: { codigo: reweighScanner.trim(), sesion_id: reweighSessionId, zona: reweighZone },
+        body: { codigo: raw, sesion_id: reweighSessionId, zona: reweighZone },
       });
       setReweighCandidate(candidate);
-      setReweighScanner('');
+      setPendingContextScan('');
+      setPendingContextDisplay('');
+      setScanner('');
       setReweighZoneConfirmed((candidate.zona_anterior || candidate.zona) === reweighZone);
       notify({ type: 'info', text: `${candidate.codigo} resuelta. Captura el peso estable para continuar.` });
+      return true;
     } catch (error) {
       notify({ type: 'error', text: operationMessage(error, 'No se pudo resolver el QR para repesaje.') });
+      return false;
     } finally {
       setReweighBusy(false);
-      focusReweighScanner();
+      focusScanner();
     }
   };
 
@@ -654,7 +654,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       setReweighTare('0');
       setReweighCapture(null);
       setReweighTareConfirmedForNt(false);
-      focusReweighScanner();
+      focusScanner();
       notify({ type: 'success', text: 'Repesaje guardado · pendiente de aprobación en SCM' });
     } catch (error) {
       notify({ type: 'error', text: operationMessage(error, 'No se pudo guardar el repesaje. Reintente la misma captura.') });
@@ -883,6 +883,14 @@ export default function MesaInventory({ initialView = 'c66' }) {
     pendingItems = state.pendientes,
     stateValue = state,
   ) => {
+    if (reweighCandidate) clearKey(`repesaje-captura:${reweighCandidate.codigo}`);
+    setReweighCandidate(null);
+    setReweighGross('');
+    setReweighTare('0');
+    setReweighCapture(null);
+    setReweighTareConfirmedForNt(false);
+    setPendingContextScan('');
+    setPendingContextDisplay('');
     setLastReceipt(null);
     const next = pendingItems.find(
       (item) => cleanCode(item.codigo) === cleanCode(code),
@@ -947,32 +955,59 @@ export default function MesaInventory({ initialView = 'c66' }) {
 
   const scanMesa = async (event) => {
     event?.preventDefault();
-    const code = resolveScannedCode(scanner, state);
-    if (labelIdFromQr(scanner) && !code) {
-      notify({ type: 'error', text: 'QR no reconocido. Revise la etiqueta y vuelva a escanear.' });
+    const rawScan = scanner.trim();
+    if (!rawScan) return;
+    if (pending || weighingResult) {
+      setPending(null);
+      setGross('');
+      setTare('0');
+      setTareConfirmedForNt(false);
+      setWeighingResult(null);
+      setConfirmed(false);
+      setConfirmationReason('');
+    }
+    if (reweighCandidate) clearKey(`repesaje-captura:${reweighCandidate.codigo}`);
+    setReweighCandidate(null);
+    setReweighGross('');
+    setReweighTare('0');
+    setReweighCapture(null);
+    setReweighTareConfirmedForNt(false);
+    setReweighZoneConfirmed(false);
+    setReweighResult(null);
+    setPendingContextScan('');
+    setPendingContextDisplay('');
+    let code;
+    let pendingItems;
+    let currentState;
+    try {
+      const fresh = await callInventory('/estado');
+      const nextState = { ...EMPTY_STATE, ...fresh };
+      pendingItems = nextState.pendientes;
+      currentState = nextState;
+      code = resolveScannedCode(rawScan, nextState);
+      setState(nextState);
+    } catch (error) {
+      notify({
+        type: 'error',
+        text: operationMessage(
+          error,
+          'No se pudo actualizar pendientes para el escaneo.',
+        ),
+      });
+      focusScanner();
       return;
     }
-    if (!code) return;
-    let pendingItems = state.pendientes;
-    let currentState = state;
-    if (!pendingItems.some((item) => cleanCode(item.codigo) === code)) {
-      try {
-        const fresh = await callInventory('/estado');
-        const nextState = { ...EMPTY_STATE, ...fresh };
-        pendingItems = nextState.pendientes;
-        currentState = nextState;
-        setState(nextState);
-      } catch (error) {
-        notify({
-          type: 'error',
-          text: operationMessage(
-            error,
-            'No se pudo actualizar pendientes para el escaneo.',
-          ),
-        });
-        focusScanner();
+    if (!code) {
+      if (reweighSessionId && reweighZone) {
+        await resolveReweighCandidate(rawScan);
         return;
       }
+      setPendingContextScan(rawScan);
+      setPendingContextDisplay('Etiqueta leída');
+      setScanner('');
+      notify({ type: 'info', text: 'Etiqueta leída. Elige sesión y habitación para iniciar el repesaje sin reescanear.' });
+      focusScanner();
+      return;
     }
     const reserved = currentState.preetiquetas?.find(
       (item) => cleanCode(item.codigo) === code,
@@ -987,10 +1022,46 @@ export default function MesaInventory({ initialView = 'c66' }) {
       window.setTimeout(() => document.querySelector('#individual-zone')?.focus(), 0);
       return;
     }
-    choosePending(code, pendingItems, currentState);
-    setScanner('');
-    focusScanner();
+    if (pendingItems.some((item) => cleanCode(item.codigo) === code)) {
+      choosePending(code, pendingItems, currentState);
+      setScanner('');
+      focusScanner();
+      return;
+    }
+    const recoveredReceipt = [...currentState.movimientos]
+      .reverse()
+      .find((item) => cleanCode(item.codigo) === code && ['REINGRESO', 'ALTA_INVENTARIO'].includes(item.tipo));
+    const recoveredManga = currentState.mangas.find((item) => cleanCode(item.codigo) === code);
+    const recoveredIsAvailable = String(recoveredManga?.estado || '').toUpperCase() === 'DISPONIBLE';
+    if (recoveredIsAvailable && recoveredReceipt && !reweighSessionId && !reweighZone) {
+      choosePending(code, pendingItems, currentState);
+      setPendingContextScan(rawScan);
+      setPendingContextDisplay(code);
+      setScanner('');
+      notify({ type: 'info', text: `${code} tiene un ingreso previo. Elige sesión y habitación para consultar o repesar sin reescanear.` });
+      focusScanner();
+      return;
+    }
+    if (recoveredIsAvailable && recoveredReceipt && reweighSessionId && reweighZone) {
+      await resolveReweighCandidate(rawScan);
+      return;
+    }
+    if (!reweighSessionId || !reweighZone) {
+      setPendingContextScan(rawScan);
+      setPendingContextDisplay(code && !rawScan.startsWith('{') ? code : code || 'Etiqueta leída');
+      setScanner('');
+      notify({ type: 'info', text: `${code} conservada. Elige sesión y habitación para iniciar el repesaje sin escanear otra vez.` });
+      focusScanner();
+      return;
+    }
+    await resolveReweighCandidate(rawScan);
   };
+
+  useEffect(() => {
+    if (!pendingContextScan || !reweighSessionId || !reweighZone || reweighBusy) return undefined;
+    resolveReweighCandidate(pendingContextScan);
+    return undefined;
+  }, [pendingContextScan, reweighSessionId, reweighZone]);
 
   const captureInventoryWeight = async () => {
     if (!pending || scaleBusy || weighingResult) return;
@@ -1353,14 +1424,11 @@ export default function MesaInventory({ initialView = 'c66' }) {
             </select>
           </label>
         </div>
-        <form className="mesa-inventory-scan-form" onSubmit={scanReweighCandidate}>
-          <label htmlFor="reweigh-scan">Escanear QR o código para repesaje</label>
-          <div>
-            <input ref={reweighScanRef} id="reweigh-scan" aria-label="Escanear QR o código para repesaje" value={reweighScanner} onChange={(event) => setReweighScanner(event.target.value)} placeholder="QR JSON o código de manga" autoComplete="off" />
-            <button type="submit" className="mesa-inventory-btn primary" disabled={!reweighSessionId || !reweighZone || !reweighScanner.trim() || reweighBusy}>Resolver identidad</button>
-          </div>
-          <small>Escanea el sticker o escribe el código y pulsa Enter. No crea una lectura de C66.</small>
-        </form>
+        {pendingContextScan && !reweighCandidate && (
+          <p className="mesa-inventory-scan-feedback" role="status">
+            Lectura conservada: <strong>{pendingContextDisplay || 'Etiqueta leída'}</strong>. Elige sesión y habitación para continuar sin reescanear.
+          </p>
+        )}
         {reweighCandidate && (
           <section className="mesa-inventory-reweigh-candidate" aria-label="Identidad resuelta para repesaje">
             <div><strong>{reweighCandidate.codigo}</strong><span>{reweighCandidate.pieza} · {reweighCandidate.color}</span></div>
@@ -1391,21 +1459,21 @@ export default function MesaInventory({ initialView = 'c66' }) {
       <section className="mesa-inventory-panel primary-panel">
         <div className="mesa-inventory-panel-heading">
           <div>
-            <h2>Pesaje de pendientes</h2>
-            <p>Escanee una identidad pendiente y confirme el neto con la balanza configurada.</p>
+            <h2>Pesaje y repesaje de mangas</h2>
+            <p>Escanea una manga para pesarla o repesarla con la balanza configurada.</p>
           </div>
           <span className={`mesa-inventory-scale ${accuraMode && scaleStatus.disponible ? 'ready' : ''}`}>⚖ {inventoryScaleLabel}</span>
         </div>
         {renderReweigh()}
         <form className="mesa-inventory-scan-form" onSubmit={scanMesa}>
-          <label htmlFor="mesa-inventory-scan">Escanear identidad</label>
+          <label htmlFor="mesa-inventory-scan">Escanear manga</label>
           <div>
             <input
               ref={scanRef}
               id="mesa-inventory-scan"
               value={scanner}
               onChange={(event) => setScanner(event.target.value)}
-              placeholder="MESA-..."
+              placeholder="Código o sticker"
               autoComplete="off"
             />
             <button
@@ -1413,10 +1481,10 @@ export default function MesaInventory({ initialView = 'c66' }) {
               className="mesa-inventory-btn primary"
               disabled={!scanner.trim()}
             >
-              Resolver QR
+              Buscar
             </button>
           </div>
-          <small>Puede escribir el código manualmente si no hay lector.</small>
+          <small>También puedes escribir el código y pulsar Enter.</small>
         </form>
         {scaleStatusWarning && <div className="mesa-scale-warning-wrap"><p className="mesa-scale-warning" role="status">{scaleStatusWarning}</p><button type="button" className="mesa-inventory-btn secondary" onClick={() => refreshScaleStatus().catch(() => {})} disabled={scaleBusy || weighingBusy}>Reintentar estado de balanza</button></div>}
         <div

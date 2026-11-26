@@ -176,7 +176,7 @@ describe('MesaInventory', () => {
     });
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
-    const scanner = await screen.findByLabelText('Escanear identidad');
+    const scanner = await screen.findByLabelText('Escanear manga');
     fireEvent.change(scanner, { target: { value: 'INV-001' } });
     fireEvent.submit(scanner.closest('form'));
     await screen.findByText(/se reutilizará esta etiqueta/);
@@ -216,23 +216,33 @@ describe('MesaInventory', () => {
     expect(fetcher.mock.calls.some(([url]) => url.endsWith('/faltantes'))).toBe(true);
   });
 
-  it('recupera por QR una recepción confirmada y deja su etiqueta disponible sin duplicar confirmación', async () => {
+  it('conserva una recepción confirmada y la repesa al elegir contexto sin duplicar confirmación', async () => {
     const recovered = {
       ...state,
       pendientes: [],
       mangas: [{ ...state.mangas[0], codigo: 'MESA-001', estado: 'DISPONIBLE', neto: '8.500' }],
       movimientos: [...state.movimientos, { codigo: 'MESA-001', tipo: 'REINGRESO' }],
     };
-    const fetcher = vi.fn((url) => url.endsWith('/estado') ? answer(recovered) : answer({}));
+    const fetcher = vi.fn((url, options) => {
+      if (url.endsWith('/estado')) return answer(recovered);
+      if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo' }], zonas: [{ id: 'Z1', nombre: 'C66' }] });
+      if (url.endsWith('/repesaje-candidato') && options?.method === 'POST') return answer({ codigo: 'MESA-001', pieza: 'TAPA', color: 'AZUL', zona: 'Z1', zona_anterior: 'Z1', neto: '8.500' });
+      return answer({});
+    });
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
-    const scanner = await screen.findByLabelText('Escanear identidad');
+    const scanner = await screen.findByLabelText('Escanear manga');
     fireEvent.change(scanner, { target: { value: 'MESA-001' } });
     fireEvent.submit(scanner.closest('form'));
-    await screen.findByText('Estado: confirmado');
-    expect(screen.getByRole('button', { name: 'Ingreso confirmado' }).disabled).toBe(true);
+    await waitFor(() => expect(screen.getAllByRole('status').some((item) => item.textContent.includes('Lectura conservada: MESA-001'))).toBe(true));
+    expect(screen.getByText('Estado: confirmado')).toBeTruthy();
     expect(screen.getByRole('img', { name: 'QR de MESA-001' })).toBeTruthy();
+    fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
+    fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
+    await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });
     expect(fetcher.mock.calls.some(([url]) => url.endsWith('/confirmaciones'))).toBe(false);
+    const candidateCall = fetcher.mock.calls.find(([url]) => url.endsWith('/repesaje-candidato'));
+    expect(JSON.parse(candidateCall[1].body)).toMatchObject({ codigo: 'MESA-001', sesion_id: 'S1', zona: 'Z1' });
   });
 
   it('captura Accura GS como bruto y envía scale_token con tara local', async () => {
@@ -277,6 +287,52 @@ describe('MesaInventory', () => {
     expect(JSON.parse(weighing[1].body)).toMatchObject({ scale_token: 'scale-nt-1', confirmar_sin_tara_indicador: true });
   });
 
+  it('conserva un stock escaneado hasta elegir sesión y zona sin pedir reescaneo', async () => {
+    const fetcher = vi.fn((url, options) => {
+      if (url.endsWith('/estado')) return answer(state);
+      if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo' }], zonas: [{ id: 'Z1', nombre: 'C66' }] });
+      if (url.endsWith('/repesaje-candidato')) return answer({ codigo: 'C66-001', pieza: 'TAPA', color: 'AZUL', zona: 'Z1', zona_anterior: 'Z1', neto: '1.500' });
+      return answer({});
+    });
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    const scanner = await screen.findByLabelText('Escanear manga');
+    expect(screen.getAllByLabelText('Escanear manga')).toHaveLength(1);
+    fireEvent.change(scanner, { target: { value: 'C66-001' } });
+    fireEvent.submit(scanner.closest('form'));
+    await waitFor(() => expect(screen.getAllByRole('status').some((item) => item.textContent.includes('Lectura conservada: C66-001'))).toBe(true));
+    fireEvent.change(screen.getByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
+    fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
+    await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/repesaje-candidato'))).toBe(true);
+  });
+
+  it('refresca estado antes de enviar al candidato un QR nuevo y conserva el texto crudo', async () => {
+    const qr = '{"v":1,"label_id":"label-new"}';
+    const refreshed = {
+      ...state,
+      mangas: [{ ...state.mangas[0], codigo: 'INV-NEW', label_id: 'label-new', qr_value: qr, estado: 'DISPONIBLE' }],
+    };
+    let stateReads = 0;
+    const fetcher = vi.fn((url, options) => {
+      if (url.endsWith('/estado')) return answer(stateReads++ === 0 ? state : refreshed);
+      if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo' }], zonas: [{ id: 'Z1', nombre: 'C66' }] });
+      if (url.endsWith('/repesaje-candidato')) return answer({ codigo: 'INV-NEW', pieza: 'TAPA', color: 'AZUL', zona: 'Z1', zona_anterior: 'Z1', neto: '1.500' });
+      return answer({});
+    });
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
+    fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
+    const scanner = screen.getByLabelText('Escanear manga');
+    fireEvent.change(scanner, { target: { value: qr } });
+    fireEvent.submit(scanner.closest('form'));
+    await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });
+    const candidateCall = fetcher.mock.calls.find(([url]) => url.endsWith('/repesaje-candidato'));
+    expect(stateReads).toBeGreaterThanOrEqual(2);
+    expect(JSON.parse(candidateCall[1].body)).toMatchObject({ codigo: qr, sesion_id: 'S1', zona: 'Z1' });
+  });
+
   it('permite repesaje opcional directo durante una sesión abierta sin lectura C66', async () => {
     const candidate = {
       codigo: 'C66-001',
@@ -299,7 +355,7 @@ describe('MesaInventory', () => {
     await screen.findByRole('heading', { name: 'Repesaje opcional de inventario' });
     fireEvent.change(screen.getByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
     fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
-    const scanner = screen.getByLabelText('Escanear QR o código para repesaje');
+    const scanner = screen.getByLabelText('Escanear manga');
     fireEvent.change(scanner, { target: { value: 'C66-001' } });
     fireEvent.submit(scanner.closest('form'));
     const candidatePanel = await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });
@@ -327,7 +383,7 @@ describe('MesaInventory', () => {
     render(<MesaInventory initialView="mesa" />);
     fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
     fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
-    const scanner = screen.getByLabelText('Escanear QR o código para repesaje');
+    const scanner = screen.getByLabelText('Escanear manga');
     await waitFor(() => expect(document.activeElement).toBe(scanner));
     fireEvent.change(scanner, { target: { value: 'C66-001' } });
     fireEvent.submit(scanner.closest('form'));
@@ -359,7 +415,7 @@ describe('MesaInventory', () => {
     const mounted = render(<MesaInventory initialView="mesa" />);
     fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
     fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
-    const scanner = screen.getByLabelText('Escanear QR o código para repesaje');
+    const scanner = screen.getByLabelText('Escanear manga');
     fireEvent.change(scanner, { target: { value: 'C66-001' } });
     fireEvent.submit(scanner.closest('form'));
     await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });

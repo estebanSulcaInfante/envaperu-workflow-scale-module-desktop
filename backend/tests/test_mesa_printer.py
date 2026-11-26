@@ -128,7 +128,7 @@ def test_central_label_source_is_used_and_identity_prints_one_copy(tmp_path):
     assert central.calls == [("INV-CENTRAL", "inventario")]
 
 
-def test_central_missing_qr_value_is_rejected_before_spooler(tmp_path):
+def test_central_identity_without_qr_value_is_printable_with_code128(tmp_path):
     class Central:
         def label(self, code, area):
             return {"codigo": code, "pieza": "Tapa", "color": "Azul", "zona": "C66"}
@@ -142,12 +142,12 @@ def test_central_missing_qr_value_is_rejected_before_spooler(tmp_path):
         json={"printer_name": "TSC-ESTACION-2"},
     )
 
-    assert response.status_code == 422
-    assert "qr_value" in response.get_json()["error"]
-    assert not any(call[0] == "write" for call in driver.calls if isinstance(call, tuple))
+    assert response.status_code == 202
+    assert response.get_json()["copies"] == 1
+    assert any(call[0] == "write" for call in driver.calls if isinstance(call, tuple))
 
 
-def test_return_label_routes_use_central_qr_and_reject_missing_qr(tmp_path):
+def test_return_label_routes_use_code128_and_allow_missing_qr(tmp_path):
     class Central:
         def __init__(self, with_qr):
             self.with_qr = with_qr
@@ -175,8 +175,8 @@ def test_return_label_routes_use_central_qr_and_reject_missing_qr(tmp_path):
 
     assert preview.status_code == 200
     assert tspl.status_code == 200
-    expected_qr = compact_qr_value("00000000-0000-4000-8000-000000000322")
-    assert productive_tspl_quoted(expected_qr).encode() in tspl.data
+    assert b'"RET-CENTRAL"' in tspl.data
+    assert b"QRCODE" not in tspl.data
     assert printed.status_code == 202
 
     app.extensions["mesa_central"] = Central(False)
@@ -185,10 +185,8 @@ def test_return_label_routes_use_central_qr_and_reject_missing_qr(tmp_path):
         "/api/mesa/retornos/etiquetas/RET-CENTRAL/print",
         json={"printer_name": "TSC-ESTACION-2"},
     )
-    assert missing_preview.status_code == 422
-    assert missing_print.status_code == 422
-    assert "qr_value" in missing_preview.get_json()["error"]
-    assert "qr_value" in missing_print.get_json()["error"]
+    assert missing_preview.status_code == 200
+    assert missing_print.status_code == 202
 
 
 def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
@@ -207,7 +205,8 @@ def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
 
     assert preview.status_code == 200
     assert tspl.status_code == 200
-    assert productive_tspl_quoted(unit["qr_value"]).encode() in tspl.data
+    assert code.encode() in tspl.data
+    assert b"QRCODE" not in tspl.data
 
 
 def test_historical_mesa_union_identity_uses_origins_metadata(tmp_path):

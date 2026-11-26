@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMesaPendingWeights } from '../services/useMesaPendingWeights';
 import './MesaInventory.css';
 import { MesaNotices, useMesaNotices } from './MesaNotices';
 import {
@@ -92,6 +93,8 @@ async function callInventory(path, options = {}) {
   try {
     response = await fetch(`${INVENTORY_API}${path}`, {
       method: options.method || 'GET',
+      ...(options.signal && { signal: options.signal }),
+      ...(options.cache && { cache: options.cache }),
       headers:
         options.body === undefined
           ? undefined
@@ -376,6 +379,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const [reservedCode, setReservedCode] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
   const [pending, setPending] = useState(null);
+  const [mesaTab, setMesaTab] = useState('reweigh');
   const [gross, setGross] = useState('');
   const [tare, setTare] = useState('0');
   const [weighingBusy, setWeighingBusy] = useState(false);
@@ -452,6 +456,8 @@ export default function MesaInventory({ initialView = 'c66' }) {
     () => window.setTimeout(() => scanRef.current?.focus(), 0),
     [],
   );
+
+  useMesaPendingWeights(view === 'mesa', state.pendientes, setState, callInventory);
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -560,6 +566,17 @@ export default function MesaInventory({ initialView = 'c66' }) {
     const article = state.articulos.find((item) => item.id === id);
     return article ? `${article.nombre} · ${article.color}` : id || 'Artículo sin detalle';
   };
+  const pendingToWeigh = state.pendientes.filter((item) => {
+    const status = String(item.estado || '').toUpperCase();
+    return !item.neto && !['PESADA_PENDIENTE_CONFIRMACION', 'CONFIRMADA', 'CONFIRMADO'].includes(status);
+  });
+  const pendingStatusLabel = (item) => {
+    const status = String(item.estado || '').toUpperCase();
+    if (['PESADA_PENDIENTE_CONFIRMACION', 'PESADA_PENDIENTE_DE_CONFIRMACION'].includes(status)) return 'Por confirmar';
+    if (['PENDIENTE_REPESAJE', 'REAPARECIDA'].includes(status) || item.reaparecida || item.reaparecio || item.origen === 'REINGRESO') return 'Reaparecida';
+    if (!item.neto) return 'Por pesar';
+    return 'Pesada';
+  };
   const filteredMovements = state.movimientos.filter((item) => {
     const query = reviewSearch.trim().toUpperCase();
     return !query || JSON.stringify(item).toUpperCase().includes(query);
@@ -581,6 +598,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
         method: 'POST',
         body: { codigo: raw, sesion_id: reweighSessionId, zona: reweighZone },
       });
+      setMesaTab('reweigh');
       setReweighCandidate(candidate);
       setPendingContextScan('');
       setPendingContextDisplay('');
@@ -861,6 +879,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       setReservedCode('');
       setArticle('');
       if (value.codigo) {
+        setMesaTab('pending');
         choosePending(value.codigo, nextState.pendientes, nextState);
         window.setTimeout(() => {
           document.querySelector(accuraMode ? '#scale-capture' : '#gross-weight')?.focus();
@@ -1011,6 +1030,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       (item) => cleanCode(item.codigo) === code,
     );
     if (reserved) {
+      setMesaTab('pending');
       setReservedCode(code);
       setScanner('');
       notify({
@@ -1021,6 +1041,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       return;
     }
     if (pendingItems.some((item) => cleanCode(item.codigo) === code)) {
+      setMesaTab('pending');
       choosePending(code, pendingItems, currentState);
       setScanner('');
       focusScanner();
@@ -1032,6 +1053,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
     const recoveredManga = currentState.mangas.find((item) => cleanCode(item.codigo) === code);
     const recoveredIsAvailable = String(recoveredManga?.estado || '').toUpperCase() === 'DISPONIBLE';
     if (recoveredIsAvailable && recoveredReceipt && !reweighSessionId && !reweighZone) {
+      setMesaTab('reweigh');
       choosePending(code, pendingItems, currentState);
       setPendingContextScan(rawScan);
       setPendingContextDisplay(code);
@@ -1041,10 +1063,12 @@ export default function MesaInventory({ initialView = 'c66' }) {
       return;
     }
     if (recoveredIsAvailable && recoveredReceipt && reweighSessionId && reweighZone) {
+      setMesaTab('reweigh');
       await resolveReweighCandidate(rawScan);
       return;
     }
     if (!reweighSessionId || !reweighZone) {
+      setMesaTab('reweigh');
       setPendingContextScan(rawScan);
       setPendingContextDisplay(code && !rawScan.startsWith('{') ? code : code || 'Etiqueta leída');
       setScanner('');
@@ -1466,7 +1490,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
   };
 
   const renderMesa = () => (
-    <div className="mesa-inventory-columns">
+    <div className={`mesa-inventory-columns ${mesaTab === 'reweigh' ? 'mesa-inventory-reweigh-layout' : ''}`}>
       <section className="mesa-inventory-panel primary-panel">
         <div className="mesa-inventory-panel-heading">
           <div>
@@ -1474,6 +1498,30 @@ export default function MesaInventory({ initialView = 'c66' }) {
             <p>Escanea una manga para pesarla o repesarla con la balanza configurada.</p>
           </div>
           <span className={`mesa-inventory-scale ${accuraMode && scaleStatus.disponible ? 'ready' : ''}`}>⚖ {inventoryScaleLabel}</span>
+        </div>
+        <div className="mesa-inventory-tabs" role="tablist" aria-label="Operaciones de inventario">
+          <button
+            type="button"
+            role="tab"
+            id="mesa-tab-reweigh"
+            aria-selected={mesaTab === 'reweigh'}
+            aria-controls="mesa-panel-reweigh"
+            className={mesaTab === 'reweigh' ? 'active' : ''}
+            onClick={() => { setMesaTab('reweigh'); focusScanner(); }}
+          >
+            Repesaje de inventario
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mesa-tab-pending"
+            aria-selected={mesaTab === 'pending'}
+            aria-controls="mesa-panel-pending"
+            className={`${mesaTab === 'pending' ? 'active' : ''} ${pendingToWeigh.length ? 'has-pending' : ''}`}
+            onClick={() => { setMesaTab('pending'); focusScanner(); }}
+          >
+            Pesajes pendientes <span className="mesa-inventory-tab-count">{pendingToWeigh.length}</span>
+          </button>
         </div>
         <form className="mesa-inventory-scan-form" onSubmit={scanMesa}>
           <label htmlFor="mesa-inventory-scan">Escanear manga</label>
@@ -1497,16 +1545,21 @@ export default function MesaInventory({ initialView = 'c66' }) {
           </div>
           <small>También puedes escribir el código y pulsar Enter.</small>
         </form>
-        {renderReweigh()}
+        {mesaTab === 'reweigh' ? (
+          <div id="mesa-panel-reweigh" role="tabpanel" aria-labelledby="mesa-tab-reweigh">
+            {renderReweigh()}
+          </div>
+        ) : (
+          <div id="mesa-panel-pending" role="tabpanel" aria-labelledby="mesa-tab-pending">
         {scaleStatusWarning && <div className="mesa-scale-warning-wrap"><p className="mesa-scale-warning" role="status">{scaleStatusWarning}</p><button type="button" className="mesa-inventory-btn secondary" onClick={() => refreshScaleStatus().catch(() => {})} disabled={scaleBusy || weighingBusy}>Reintentar estado de balanza</button></div>}
         <div
           className="mesa-inventory-pending-list"
           aria-label="Pendientes de pesaje"
         >
-          <h3>Pendientes disponibles</h3>
+          <h3>Pesajes pendientes <span className="mesa-inventory-list-count">{pendingToWeigh.length} por pesar</span></h3>
           {state.pendientes.length === 0 ? (
             <p className="mesa-inventory-empty">
-              No hay pendientes disponibles.
+              No hay mangas pendientes.
             </p>
           ) : (
             state.pendientes.map((item) => (
@@ -1514,13 +1567,13 @@ export default function MesaInventory({ initialView = 'c66' }) {
                 type="button"
                 className={`mesa-inventory-pending-row ${pending?.codigo === item.codigo ? 'selected' : ''}`}
                 key={item.codigo}
-                onClick={() => choosePending(item.codigo)}
+                onClick={() => { setMesaTab('pending'); choosePending(item.codigo); }}
               >
                 <strong>{item.codigo}</strong>
                 <span>
                   {articleNameForReading(item)} · {state.zonas.find((z) => z.id === item.zona)?.nombre}
                 </span>
-                <em>{item.neto ? `${item.neto} kg` : 'Sin pesar'}</em>
+                <em>{pendingStatusLabel(item)}{item.neto ? ` · ${item.neto} kg` : ''}</em>
               </button>
             ))
           )}
@@ -1636,9 +1689,19 @@ export default function MesaInventory({ initialView = 'c66' }) {
             </NoticeButton>
           </section>
         )}
+          </div>
+        )}
+        {mesaTab === 'reweigh' && weighingResult && confirmed && (
+          <section className="mesa-inventory-result" aria-label={`Comprobante de ${weighingResult.codigo}`}>
+            <strong>{weighingResult.codigo}</strong>
+            <span>Neto confirmado por pesaje: {weighingResult.neto} kg</span>
+            <span className="mesa-inventory-result-status">Estado: confirmado</span>
+            {!lanMode && <LabelPreview code={weighingResult.codigo} kind="pesaje" />}
+          </section>
+        )}
       </section>
       <aside className="mesa-inventory-secondary">
-        <section className="mesa-inventory-panel">
+        {mesaTab === 'pending' && <section className="mesa-inventory-panel">
           <h2>Registrar manga sin identidad</h2>
           <p>
             Selecciona la zona donde fue encontrada y su pieza y color. La mesa
@@ -1696,7 +1759,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
               {createBusy ? 'Creando identidad…' : 'Registrar manga sin identidad'}
             </NoticeButton>
           </form>
-        </section>
+        </section>}
         <StateSummary state={state} />
       </aside>
     </div>

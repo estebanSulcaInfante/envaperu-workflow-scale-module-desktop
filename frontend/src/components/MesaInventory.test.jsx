@@ -25,6 +25,30 @@ const stubFetch = (fetcher) => vi.stubGlobal('fetch', (url, options) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('MesaInventory', () => {
+  it('inicia en repesaje, cuenta solo mangas por pesar y conserva el pesaje al alternar pestañas', async () => {
+    const tabState = {
+      ...state,
+      pendientes: [
+        state.pendientes[0],
+        { codigo: 'MESA-002', articulo: 'TAPA', zona: 'Z2', estado: 'PESADA_PENDIENTE_CONFIRMACION', bruto: '10.000', tara: '1.500', neto: '8.500' },
+      ],
+    };
+    const fetcher = vi.fn((url) => url.endsWith('/estado') ? answer(tabState) : answer({}));
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    expect((await screen.findByRole('tab', { name: 'Repesaje de inventario' })).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /Pesajes pendientes/ }).textContent).toContain('1');
+    expect(screen.getAllByLabelText('Escanear manga')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
+    expect(screen.getByText(/Por confirmar/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Peso bruto (kg)'), { target: { value: '10,000' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Repesaje de inventario' }));
+    expect(screen.queryByLabelText('Peso bruto (kg)')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
+    expect(screen.getByLabelText('Peso bruto (kg)').value).toBe('10,000');
+  });
+
   it('resuelve el JSON compacto del QR HID a la identidad humana en C66 y mesa', async () => {
     const qr = '{"v":1,"label_id":"00000000-0000-4000-8000-000000000123"}';
     const labeledState = {
@@ -90,6 +114,7 @@ describe('MesaInventory', () => {
     });
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Pesajes pendientes/ }));
     await screen.findByRole('button', { name: /MESA-001/ });
     fireEvent.click(screen.getByRole('button', { name: /MESA-001/ }));
     fireEvent.change(screen.getByLabelText('Peso bruto (kg)'), { target: { value: '10,000' } });
@@ -116,6 +141,7 @@ describe('MesaInventory', () => {
     });
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Pesajes pendientes/ }));
     fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
     fireEvent.change(screen.getByLabelText('Peso bruto (kg)'), { target: { value: '10,000' } });
     fireEvent.change(screen.getByLabelText('Tara (kg)'), { target: { value: '1,500' } });
@@ -149,6 +175,7 @@ describe('MesaInventory', () => {
     });
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Pesajes pendientes/ }));
     fireEvent.change(await screen.findByLabelText('Zona'), { target: { value: 'Z2' } });
     fireEvent.change(screen.getByLabelText('Artículo'), { target: { value: 'A1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar manga sin identidad' }));
@@ -176,6 +203,7 @@ describe('MesaInventory', () => {
     });
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Pesajes pendientes/ }));
     const scanner = await screen.findByLabelText('Escanear manga');
     fireEvent.change(scanner, { target: { value: 'INV-001' } });
     fireEvent.submit(scanner.closest('form'));
@@ -256,6 +284,7 @@ describe('MesaInventory', () => {
     vi.stubGlobal('fetch', fetcher);
     render(<MesaInventory initialView="mesa" />);
     await screen.findByText('Balanza Accura conectada · esperando lectura');
+    fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
     fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
     fireEvent.change(screen.getByLabelText('Tara (kg)'), { target: { value: '1,500' } });
     fireEvent.click(screen.getByRole('button', { name: 'Leer balanza' }));
@@ -277,6 +306,7 @@ describe('MesaInventory', () => {
     vi.stubGlobal('fetch', fetcher);
     render(<MesaInventory initialView="mesa" />);
     await screen.findByText('Balanza Accura conectada · esperando lectura');
+    fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
     fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
     expect(screen.getByRole('button', { name: 'Leer balanza' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('checkbox', { name: /balanza está sin tara/i }));

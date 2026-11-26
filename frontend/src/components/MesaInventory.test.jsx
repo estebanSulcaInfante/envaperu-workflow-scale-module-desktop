@@ -37,9 +37,19 @@ describe('MesaInventory', () => {
     stubFetch(fetcher);
     render(<MesaInventory initialView="mesa" />);
     expect((await screen.findByRole('tab', { name: 'Repesaje de inventario' })).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('tab', { name: /Pesajes pendientes/ }).textContent).toContain('1');
+    const reweighTab = screen.getByRole('tab', { name: 'Repesaje de inventario' });
+    const pendingTab = screen.getByRole('tab', { name: /Pesajes pendientes/ });
+    expect(pendingTab.textContent).toContain('1');
+    expect(reweighTab.tabIndex).toBe(0);
+    expect(pendingTab.tabIndex).toBe(-1);
     expect(screen.getAllByLabelText('Escanear manga')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
+    fireEvent.keyDown(reweighTab, { key: 'ArrowRight' });
+    expect(pendingTab.getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(pendingTab));
+    fireEvent.keyDown(pendingTab, { key: 'Home' });
+    expect(reweighTab.getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(reweighTab));
+    fireEvent.click(pendingTab);
     fireEvent.click(await screen.findByRole('button', { name: /MESA-001/ }));
     expect(screen.getByText(/Por confirmar/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Peso bruto (kg)'), { target: { value: '10,000' } });
@@ -47,6 +57,18 @@ describe('MesaInventory', () => {
     expect(screen.queryByLabelText('Peso bruto (kg)')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /Pesajes pendientes/ }));
     expect(screen.getByLabelText('Peso bruto (kg)').value).toBe('10,000');
+  });
+
+  it('etiqueta PENDIENTE_REPESAJE como reaparecida aunque no tenga flag adicional', async () => {
+    const reaparecida = {
+      ...state,
+      pendientes: [{ codigo: 'MESA-REAP-001', articulo: 'A1', zona: 'Z2', estado: 'PENDIENTE_REPESAJE', bruto: '', tara: '0', neto: null }],
+    };
+    const fetcher = vi.fn((url) => url.endsWith('/estado') ? answer(reaparecida) : answer({}));
+    stubFetch(fetcher);
+    render(<MesaInventory initialView="mesa" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Pesajes pendientes/ }));
+    expect(await screen.findByText('Reaparecida')).toBeTruthy();
   });
 
   it('resuelve el JSON compacto del QR HID a la identidad humana en C66 y mesa', async () => {

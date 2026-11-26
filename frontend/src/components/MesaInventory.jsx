@@ -380,6 +380,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
   const [createBusy, setCreateBusy] = useState(false);
   const [pending, setPending] = useState(null);
   const [mesaTab, setMesaTab] = useState('reweigh');
+  const mesaTabRefs = useRef({});
   const [gross, setGross] = useState('');
   const [tare, setTare] = useState('0');
   const [weighingBusy, setWeighingBusy] = useState(false);
@@ -576,6 +577,20 @@ export default function MesaInventory({ initialView = 'c66' }) {
     if (['PENDIENTE_REPESAJE', 'REAPARECIDA'].includes(status) || item.reaparecida || item.reaparecio || item.origen === 'REINGRESO') return 'Reaparecida';
     if (!item.neto) return 'Por pesar';
     return 'Pesada';
+  };
+  const handleMesaTabKeyDown = (event, currentTab) => {
+    const tabs = ['reweigh', 'pending'];
+    const currentIndex = tabs.indexOf(currentTab);
+    let nextIndex = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % tabs.length;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    if (event.key === 'Home') nextIndex = 0;
+    if (event.key === 'End') nextIndex = tabs.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    setMesaTab(nextTab);
+    window.setTimeout(() => mesaTabRefs.current[nextTab]?.focus(), 0);
   };
   const filteredMovements = state.movimientos.filter((item) => {
     const query = reviewSearch.trim().toUpperCase();
@@ -1504,9 +1519,12 @@ export default function MesaInventory({ initialView = 'c66' }) {
             type="button"
             role="tab"
             id="mesa-tab-reweigh"
+            ref={(node) => { mesaTabRefs.current.reweigh = node; }}
             aria-selected={mesaTab === 'reweigh'}
             aria-controls="mesa-panel-reweigh"
+            tabIndex={mesaTab === 'reweigh' ? 0 : -1}
             className={mesaTab === 'reweigh' ? 'active' : ''}
+            onKeyDown={(event) => handleMesaTabKeyDown(event, 'reweigh')}
             onClick={() => { setMesaTab('reweigh'); focusScanner(); }}
           >
             Repesaje de inventario
@@ -1515,9 +1533,12 @@ export default function MesaInventory({ initialView = 'c66' }) {
             type="button"
             role="tab"
             id="mesa-tab-pending"
+            ref={(node) => { mesaTabRefs.current.pending = node; }}
             aria-selected={mesaTab === 'pending'}
             aria-controls="mesa-panel-pending"
+            tabIndex={mesaTab === 'pending' ? 0 : -1}
             className={`${mesaTab === 'pending' ? 'active' : ''} ${pendingToWeigh.length ? 'has-pending' : ''}`}
+            onKeyDown={(event) => handleMesaTabKeyDown(event, 'pending')}
             onClick={() => { setMesaTab('pending'); focusScanner(); }}
           >
             Pesajes pendientes <span className="mesa-inventory-tab-count">{pendingToWeigh.length}</span>

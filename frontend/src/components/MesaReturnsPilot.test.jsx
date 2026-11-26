@@ -337,7 +337,7 @@ describe('MesaReturnsPilot', () => {
     render(<MesaReturnsPilot />);
     await screen.findByText('Balanza manual');
     if (status === 'pending') fireEvent.click(screen.getByText('Recibir otra manga mientras tanto'));
-    const message = status === 'pending' ? 'Esta manga pertenece a MESA-001. Escanea el QR de MESA-001.' : 'Esta manga ya se recibió con la unión MESA-001. Consulta el comprobante de MESA-001.';
+    const message = status === 'pending' ? 'Esta manga pertenece a MESA-001. Escanea la etiqueta de MESA-001.' : 'Esta manga ya se recibió con la unión MESA-001. Consulta el comprobante de MESA-001.';
     scanCode('Escanear manga a recibir', units[0].code);
     await screen.findByText(message);
     fireEvent.click(screen.getByText(message).closest('[role="alert"]').querySelector('button'));
@@ -382,7 +382,7 @@ describe('MesaReturnsPilot', () => {
     expect(identity.textContent).not.toContain('LOTE-A');
   });
 
-  it('carga estado, crea unión compatible y muestra su QR imprimible', async () => {
+  it('carga estado, crea unión compatible y muestra la etiqueta de barras que se imprime', async () => {
     const fetcher = vi.fn((url, options) => {
       if (url === '/api/mesa/state') return answer({ units, receipts: [] });
       if (url === '/api/mesa/unions') return answer({ code: 'UNION-001' });
@@ -400,11 +400,11 @@ describe('MesaReturnsPilot', () => {
     fireEvent.submit(scan.closest('form'));
     fireEvent.click(screen.getByRole('button', { name: 'Crear identidad de unión' }));
 
-    await screen.findByRole('img', { name: 'QR de UNION-001' });
+    await screen.findByRole('img', { name: 'Etiqueta de UNION-001' });
     expect(fetcher.mock.calls.find(([url]) => url === '/api/mesa/unions')[1].body)
       .toBe(JSON.stringify({ codes: ['OFDEMO-OT101-M001', 'OFDEMO-OT101-M002'] }));
-    expect(screen.getByRole('img', { name: 'QR de UNION-001' }).getAttribute('src')).toBe('/api/mesa/qr/UNION-001.svg');
-    expect(screen.getByText(/escanee el QR nuevo/i)).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Etiqueta de UNION-001' }).getAttribute('src')).toBe('/api/mesa/retornos/etiquetas/UNION-001.svg?formato=50x50');
+    expect(screen.getByText('Imprima la etiqueta y escanee sus barras antes de pesar la unión.')).toBeTruthy();
   });
 
   it('resuelve el JSON compacto PREPESAJE por label_id vigente al unir mangas', async () => {
@@ -429,7 +429,7 @@ describe('MesaReturnsPilot', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Crear identidad de unión' }));
 
-    await screen.findByRole('img', { name: 'QR de UNION-JSON-001' });
+    await screen.findByRole('img', { name: 'Etiqueta de UNION-JSON-001' });
     const union = fetcher.mock.calls.find(([url]) => url === '/api/mesa/unions');
     expect(JSON.parse(union[1].body)).toMatchObject({
       codes: [units[0].code, units[1].code],
@@ -530,9 +530,9 @@ describe('MesaReturnsPilot', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Crear identidad de unión' }));
 
-    await screen.findByRole('img', { name: 'QR de UNION-001' });
+    await screen.findByRole('img', { name: 'Etiqueta de UNION-001' });
     expect(screen.getByRole('tab', { name: 'Unión de mangas' }).getAttribute('aria-selected')).toBe('true');
-    const newQr = screen.getByLabelText('Escanear QR nuevo');
+    const newQr = screen.getByLabelText('Escanear etiqueta de la unión');
     await waitFor(() => expect(document.activeElement).toBe(newQr));
     fireEvent.change(newQr, { target: { value: 'UNION-001' } });
     fireEvent.submit(newQr.closest('form'));
@@ -562,7 +562,7 @@ describe('MesaReturnsPilot', () => {
       fireEvent.submit(originScan.closest('form'));
     }
     fireEvent.click(screen.getByRole('button', { name: 'Crear identidad de unión' }));
-    await screen.findByRole('img', { name: 'QR de UNION-001' });
+    await screen.findByRole('img', { name: 'Etiqueta de UNION-001' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Ir a retorno individual' }));
     expect(screen.getByRole('tab', { name: 'Pesar y recibir' }).getAttribute('aria-selected')).toBe('true');
@@ -590,8 +590,8 @@ describe('MesaReturnsPilot', () => {
       fireEvent.submit(originScan.closest('form'));
     }
     fireEvent.click(screen.getByRole('button', { name: 'Crear identidad de unión' }));
-    await screen.findByRole('img', { name: 'QR de UNION-001' });
-    const newQr = screen.getByLabelText('Escanear QR nuevo');
+    await screen.findByRole('img', { name: 'Etiqueta de UNION-001' });
+    const newQr = screen.getByLabelText('Escanear etiqueta de la unión');
     fireEvent.change(newQr, { target: { value: 'UNION-001' } });
     fireEvent.submit(newQr.closest('form'));
     fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
@@ -620,9 +620,9 @@ describe('MesaReturnsPilot', () => {
       fireEvent.submit(scan.closest('form'));
     }
     fireEvent.click(await screen.findByRole('button', { name: 'Crear identidad de unión' }));
-    await screen.findByRole('img', { name: 'QR de UNION-001' });
-    fireEvent.change(screen.getByLabelText('Escanear QR nuevo'), { target: { value: 'UNION-001' } });
-    fireEvent.submit(screen.getByLabelText('Escanear QR nuevo').closest('form'));
+    await screen.findByRole('img', { name: 'Etiqueta de UNION-001' });
+    fireEvent.change(screen.getByLabelText('Escanear etiqueta de la unión'), { target: { value: 'UNION-001' } });
+    fireEvent.submit(screen.getByLabelText('Escanear etiqueta de la unión').closest('form'));
     fireEvent.change(screen.getByLabelText('Peso NETO manual'), { target: { value: '12,340' } });
     fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
     await screen.findByText(/12.340 kg netos registrados/i);
@@ -668,14 +668,14 @@ describe('MesaReturnsPilot', () => {
     stubFetch(fetcher);
 
     render(<MesaReturnsPilot />);
-    const scan = await screen.findByLabelText('Escanear QR nuevo');
+    const scan = await screen.findByLabelText('Escanear etiqueta de la unión');
     fireEvent.change(scan, { target: { value: units[0].code } });
     fireEvent.submit(scan.closest('form'));
 
     await screen.findByText(new RegExp(`Esperaba MESA-001\\. Escaneaste ${units[0].code}\\.`));
     expect(screen.getByText(/Esta manga pertenece a MESA-001/)).toBeTruthy();
     expect(screen.getByLabelText('Peso NETO manual').disabled).toBe(true);
-    expect(screen.getByLabelText('Escanear QR nuevo')).toBeTruthy();
+    expect(screen.getByLabelText('Escanear etiqueta de la unión')).toBeTruthy();
   });
 
   it('muestra el rechazo literal de pieza y color, incluido el conflicto del servidor', async () => {
@@ -722,7 +722,7 @@ describe('MesaReturnsPilot', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Crear identidad de unión' }));
     await screen.findByText(/Identidad MESA-001 creada\. Pulsa Reintentar para actualizar las mangas/);
-    expect(screen.getByRole('img', { name: 'QR de MESA-001' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Etiqueta de MESA-001' })).toBeTruthy();
   });
 
   it('permite repetir una confirmación con comprobante 2xx inutilizable conservando peso y clave', async () => {

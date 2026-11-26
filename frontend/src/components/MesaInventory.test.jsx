@@ -159,8 +159,8 @@ describe('MesaInventory', () => {
     fireEvent.change(screen.getByLabelText('Peso bruto (kg)'), { target: { value: '10,000' } });
     fireEvent.change(screen.getByLabelText('Tara (kg)'), { target: { value: '1,500' } });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar pesaje' }));
-    await screen.findByRole('img', { name: 'QR de MESA-001' });
-    const image = screen.getByRole('img', { name: 'QR de MESA-001' });
+    await screen.findByRole('img', { name: 'Etiqueta de MESA-001' });
+    const image = screen.getByRole('img', { name: 'Etiqueta de MESA-001' });
     expect(image.getAttribute('src')).toContain('/etiquetas/MESA-001/pesaje.svg?formato=50x50');
     fireEvent.change(screen.getByLabelText('Motivo de confirmación'), { target: { value: 'Retorno recibido en mesa' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar ingreso' }));
@@ -303,7 +303,7 @@ describe('MesaInventory', () => {
     fireEvent.submit(scanner.closest('form'));
     await waitFor(() => expect(screen.getAllByRole('status').some((item) => item.textContent.includes('Lectura conservada: MESA-001'))).toBe(true));
     expect(screen.getByText('Estado: confirmado')).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'QR de MESA-001' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Etiqueta de MESA-001' })).toBeTruthy();
     fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
     fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
     await screen.findByRole('region', { name: 'Identidad resuelta para repesaje' });

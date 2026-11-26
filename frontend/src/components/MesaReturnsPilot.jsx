@@ -213,12 +213,16 @@ function UnitIdentity({ unit, label = 'Identidad seleccionada' }) {
   );
 }
 
+function returnLabelPreviewUrl(code) {
+  return `/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}.svg?formato=50x50`;
+}
+
 function ReturnPrintControls({ code, kind = 'retorno' }) {
   const [printerStatus, setPrinterStatus] = useState(null);
   const [printerName, setPrinterName] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
-  const previewUrl = `/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}.svg?formato=50x50`;
+  const previewUrl = returnLabelPreviewUrl(code);
 
   const loadPrinters = async () => {
     setBusy(true);
@@ -474,7 +478,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
     if (!parent) return '';
     return parent.status === 'received' || receipts.some(receipt => receipt.code === parent.code)
       ? `Esta manga ya se recibió con la unión ${parent.code}. Consulta el comprobante de ${parent.code}.`
-      : `Esta manga pertenece a ${parent.code}. Escanea el QR de ${parent.code}.`;
+      : `Esta manga pertenece a ${parent.code}. Escanea la etiqueta de ${parent.code}.`;
   }
 
   const addOriginCode = (rawCode) => {
@@ -488,7 +492,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
     if (!code) return;
     const unit = resolved.unit || findUnit(code);
     if (!unit) {
-      setNotice({ type: 'error', text: resolved.error || 'Manga desconocida. Verifique el QR y vuelva a escanear.' });
+      setNotice({ type: 'error', text: resolved.error || 'Manga desconocida. Verifique la etiqueta y vuelva a escanear.' });
       return;
     }
     const linked = linkedMessage(code);
@@ -498,7 +502,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       return;
     }
     if (selectedCodes.includes(code)) {
-      setNotice({ type: 'error', text: 'Ese QR ya está en la unión. Cada origen se incorpora una sola vez.' });
+      setNotice({ type: 'error', text: 'Esa manga ya está en la unión. Cada origen se incorpora una sola vez.' });
       return;
     }
     const first = selectedUnits[0];
@@ -509,7 +513,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
     setSelectedCodes((codes) => [...codes, code]);
     if (resolved.labelId) setSelectedLabelIds((labels) => ({ ...labels, [code]: resolved.labelId }));
     setUnionInput('');
-    notifyStep({ type: 'info', text: 'Origen incorporado. Puede agregar otro QR compatible.' });
+    notifyStep({ type: 'info', text: 'Origen incorporado. Puede agregar otra manga de la misma pieza y color.' });
   };
 
   const addOrigin = (event) => {
@@ -558,7 +562,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       notifyStep({
         type: 'success',
         text: refreshed
-          ? `Identidad ${code} creada. Imprima el sticker y escanee su QR nuevo antes de recibir.`
+          ? `Identidad ${code} creada. Imprima la etiqueta y escanee sus barras antes de recibir.`
           : `Identidad ${code} creada. Pulsa Reintentar para actualizar las mangas.`,
       });
     } catch (error) {
@@ -581,7 +585,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       setReceiveUnit(null);
       setReceiveResult(null);
       setNetWeight('');
-      setNotice({ type: 'error', text: resolved.error || 'No se encontró esa identidad. Revise el QR y vuelva a escanear.' });
+      setNotice({ type: 'error', text: resolved.error || 'No se encontró esa identidad. Revise la etiqueta y vuelva a escanear.' });
       return;
     }
     const code = normalizeCode(resolved.unit?.code || rawCode);
@@ -605,7 +609,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       setReceiveRequestId(requestId);
       requestIds[normalizeCode(candidate.code)] = requestId;
       window.localStorage.setItem(REQUEST_KEY, JSON.stringify(requestIds));
-      notifyStep({ type: 'info', text: accuraMode ? 'QR nuevo confirmado. Espere una lectura estable y pulse Pesar y recibir.' : 'QR nuevo confirmado. Ingrese la lectura NETO manual.' });
+      notifyStep({ type: 'info', text: accuraMode ? 'Etiqueta de unión confirmada. Espere una lectura estable y pulse Pesar y recibir.' : 'Etiqueta de unión confirmada. Ingrese la lectura NETO manual.' });
       return;
     }
     const unit = findUnit(code);
@@ -614,7 +618,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       setReceiveUnit(null);
       setReceiveResult(null);
       setNetWeight('');
-      setNotice({ type: 'error', text: linked || 'No se encontró esa identidad. Revise el QR y vuelva a escanear.' });
+      setNotice({ type: 'error', text: linked || 'No se encontró esa identidad. Revise la etiqueta y vuelva a escanear.' });
       return;
     }
     if (unit.status === 'received') {
@@ -630,7 +634,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       setReceiveUnit(null);
       setNetWeight('');
       setReceiveResult(null);
-      setNotice({ type: 'error', text: unit.status === 'pending' ? `Retoma la unión ${code} y escanea su QR.` : 'Esta manga no está disponible para recibir. Revisa su estado antes de pesar.' });
+      setNotice({ type: 'error', text: unit.status === 'pending' ? `Retoma la unión ${code} y escanea su etiqueta.` : 'Esta manga no está disponible para recibir. Revisa su estado antes de pesar.' });
       return;
     }
     setReceiveUnit({ ...unit, label_id: resolved.labelId });
@@ -825,7 +829,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       <div className="mesa-section-heading"><div><h2 id={headingId}>{headingText}</h2></div></div>
       {pendingUnion && (
         <section className="mesa-pending-union" aria-label="Unión pendiente de pesaje">
-          <div className="mesa-pending-copy"><span>Unión pendiente</span><strong>{pendingUnion.code}</strong><p>Imprima el sticker y escanee el QR nuevo antes de introducir el peso.</p><ul className="mesa-pending-origins">{pendingUnion.origins.map((origin) => <li key={origin.code}>{origin.code} · {otContext(origin)}</li>)}</ul><img className="mesa-qr-preview" src={`/api/mesa/qr/${encodeURIComponent(pendingUnion.code)}.svg`} alt={`QR de ${pendingUnion.code}`} /></div>
+          <div className="mesa-pending-copy"><span>Unión pendiente</span><strong>{pendingUnion.code}</strong><p>Imprima la etiqueta y escanee sus barras antes de pesar la unión.</p><ul className="mesa-pending-origins">{pendingUnion.origins.map((origin) => <li key={origin.code}>{origin.code} · {otContext(origin)}</li>)}</ul><img className="mesa-label-preview" src={returnLabelPreviewUrl(pendingUnion.code)} alt={`Etiqueta de ${pendingUnion.code}`} /></div>
           <div className="mesa-pending-actions">
             <ReturnPrintControls code={pendingUnion.code} kind="identidad" />
             {!receivingPending && (
@@ -834,7 +838,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                 setReceiveInput('');
                 setReceiveUnit(null);
                 setNetWeight('');
-                setNotice({ type: 'info', text: `Retomada la unión ${pendingUnion.code}. Escanee su QR nuevo.` });
+                setNotice({ type: 'info', text: `Retomada la unión ${pendingUnion.code}. Escanee la etiqueta de la unión.` });
               }}>Retomar esta unión</button>
             )}
              </div>
@@ -852,9 +856,9 @@ export default function MesaReturnsPilot({ showExamples = false }) {
         }
       }}>{unionContext ? 'Ir a retorno individual' : 'Recibir otra manga mientras tanto'}</button></p>}
       <form className="mesa-scan-form scm-scan-row" onSubmit={scanReceive}>
-        <label htmlFor={pendingUnion && receivingPending ? 'mesa-new-qr' : 'mesa-receive-qr'}>{pendingUnion && receivingPending ? 'Escanear QR nuevo' : 'Escanear manga a recibir'}</label>
-        <div className="mesa-scan-controls scm-scan-row"><input ref={receiveInputRef} id={pendingUnion && receivingPending ? 'mesa-new-qr' : 'mesa-receive-qr'} value={receiveInput} onChange={(event) => setReceiveInput(event.target.value)} autoComplete="off" placeholder={pendingUnion && receivingPending ? pendingUnion.code : 'OFDEMO-OT101-M001'} /><button type="submit" className="btn btn-primary" disabled={!receiveInput.trim() || controlsDisabled}>Resolver QR</button></div>
-        <small>{pendingUnion && receivingPending ? 'No se permite recibir la unión hasta validar exactamente su nuevo QR.' : 'Puede ingresar manualmente el código si no hay lector conectado.'}</small>
+        <label htmlFor={pendingUnion && receivingPending ? 'mesa-new-qr' : 'mesa-receive-qr'}>{pendingUnion && receivingPending ? 'Escanear etiqueta de la unión' : 'Escanear manga a recibir'}</label>
+        <div className="mesa-scan-controls scm-scan-row"><input ref={receiveInputRef} id={pendingUnion && receivingPending ? 'mesa-new-qr' : 'mesa-receive-qr'} value={receiveInput} onChange={(event) => setReceiveInput(event.target.value)} autoComplete="off" placeholder={pendingUnion && receivingPending ? pendingUnion.code : 'OFDEMO-OT101-M001'} /><button type="submit" className="btn btn-primary" disabled={!receiveInput.trim() || controlsDisabled}>Identificar manga</button></div>
+        <small>{pendingUnion && receivingPending ? 'No se permite recibir la unión hasta escanear la etiqueta de la unión.' : 'Puede ingresar manualmente el código si no hay lector conectado.'}</small>
       </form>
       {receiveUnit && <UnitIdentity unit={receiveUnit} label={receivingPending ? 'Nueva identidad escaneada' : 'Manga escaneada'} />}
     </section>
@@ -903,7 +907,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                     {selectedUnits.map((unit) => <div className="mesa-origin-row" key={unit.code}><div><strong>{unit.code}</strong><span>{unit.piece} · <ColorSummary unit={unit} /> · {otContext(unit)}</span></div><button type="button" className="btn btn-secondary" onClick={() => removeOrigin(normalizeCode(unit.code))} disabled={controlsDisabled}>Quitar</button></div>)}
                     <p className="mesa-origin-rule">Las mangas deben compartir pieza y color.</p>
                   </div>
-                ) : <p className="mesa-empty-line">Aún no hay orígenes. Comience con el QR de una manga disponible.</p>}
+                ) : <p className="mesa-empty-line">Aún no hay orígenes. Comience con la etiqueta de una manga disponible.</p>}
                 <button type="button" className="btn btn-primary mesa-wide-action" onClick={createUnion} disabled={selectedCodes.length < 2 || controlsDisabled}>Crear identidad de unión</button>
               </section>
               {pendingUnion && renderReceiveFlow('mesa-union-receive-title', 'Pesar la unión creada', true)}
@@ -931,7 +935,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                 </div>
               )}
               <button type="button" className="btn btn-primary mesa-wide-action" onClick={receive} disabled={!receiveUnit || !receiveReady || controlsDisabled || Boolean(alreadyReceived)}>{busy ? 'Capturando y confirmando…' : alreadyReceived ? 'Ingreso ya registrado' : 'Pesar y recibir'}</button>
-               {receiveResult && <section className="mesa-success-result" aria-label="Retorno confirmado"><div className="mesa-success-copy"><strong>{receiveResult.net_kg} kg netos registrados</strong><span>Movimiento único confirmado para {receiveResult.code} · {receiptTime(receiveResult.created_at)}</span>{receiveResult.origins?.length > 0 && <span>Procedencias: {receiveResult.origins.map((origin) => `${origin.code} · ${otContext(origin)}`).join(' · ')}</span>}</div><img className="mesa-qr-preview" src={`/api/mesa/qr/${encodeURIComponent(receiveResult.code)}.svg`} alt={`QR de ${receiveResult.code}`} /><ReturnPrintControls code={receiveResult.code} /></section>}
+               {receiveResult && <section className="mesa-success-result" aria-label="Retorno confirmado"><div className="mesa-success-copy"><strong>{receiveResult.net_kg} kg netos registrados</strong><span>Movimiento único confirmado para {receiveResult.code} · {receiptTime(receiveResult.created_at)}</span>{receiveResult.origins?.length > 0 && <span>Procedencias: {receiveResult.origins.map((origin) => `${origin.code} · ${otContext(origin)}`).join(' · ')}</span>}</div><img className="mesa-label-preview" src={returnLabelPreviewUrl(receiveResult.code)} alt={`Etiqueta de ${receiveResult.code}`} /><ReturnPrintControls code={receiveResult.code} /></section>}
             </div>
            </section>
          <aside className="mesa-reference-column mesa-tools" aria-label="Herramientas de la estación">
@@ -964,7 +968,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                       clearReceiveContext();
                       setMode('union');
                       window.localStorage.setItem(MODE_KEY, 'union');
-                      setNotice({ type: 'info', text: `Escanee el QR de ${candidate.code} para retomar la unión.` });
+                      setNotice({ type: 'info', text: `Escanee la etiqueta de ${candidate.code} para retomar la unión.` });
                     }}>Retomar</button>
                   </div>
                 ))}

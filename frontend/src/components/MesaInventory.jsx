@@ -244,7 +244,7 @@ function LabelPreview({ code, kind }) {
           {printState && <p className={`mesa-inventory-print-feedback ${printState.type}`} role={printState.type === 'error' ? 'alert' : 'status'}>{printState.text}</p>}
         </div>
       </div>
-      <img src={svgUrl} alt={`QR de ${code}`} />
+      <img src={svgUrl} alt={`Etiqueta de ${code}`} />
     </section>
   );
 }

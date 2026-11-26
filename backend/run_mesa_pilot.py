@@ -23,7 +23,7 @@ UI = Path(getattr(sys, "_MEIPASS", BACKEND.parent)) / "build" / "mesa-frontend"
 
 def station_app(database, reader_address=None, scale_port=None, *, scale_unconfigured=False,
                 central=None, shared_station_url=None, inventory_only=False,
-                shared_freshness_seconds=5.0):
+                shared_freshness_seconds=None):
     if shared_station_url and (scale_port or scale_unconfigured):
         raise ValueError("E1 compartida no puede combinarse con un puerto COM local")
     scale_reader = (
@@ -120,7 +120,7 @@ def main():
     parser.add_argument("--central", help="URL HTTPS del servicio de Estación 2 en Central")
     parser.add_argument("--inventory-only", action="store_true", help="Exponer únicamente Inventario de mesa")
     parser.add_argument("--production-station-url", help="URL local de solo lectura de Producción E1; no abre COM")
-    parser.add_argument("--shared-freshness-seconds", default=5.0, type=float)
+    parser.add_argument("--shared-freshness-seconds", default=None, type=float)
     parser.add_argument("--open-browser", action="store_true", help="Abrir la vista local al iniciar")
     parser.add_argument("--db", type=Path, default=BACKEND / "instance" / "mesa-pilot.sqlite3")
     args = parser.parse_args()

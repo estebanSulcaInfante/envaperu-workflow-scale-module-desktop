@@ -41,11 +41,12 @@ class StationSnapshot:
         return JsonResponse(self.snapshot)
 
 
-def make_reader(source):
+def make_reader(source, freshness_seconds=None):
     return SharedProductionScaleReader(
         "http://127.0.0.1:5050",
         opener=source,
         clock=lambda: source.now,
+        freshness_seconds=freshness_seconds,
     )
 
 
@@ -70,14 +71,20 @@ def test_shared_reader_returns_kg_and_never_opens_serial():
 
 def test_shared_reader_rejects_stale_and_unstable_snapshot():
     stale = StationSnapshot(age_seconds=6)
-    assert make_reader(stale).status()["disponible"] is False
+    assert make_reader(stale, freshness_seconds=5).status()["disponible"] is False
     with pytest.raises(SharedScaleReadError, match="caducó"):
-        make_reader(stale).snapshot_for("INV-DEMO-001")
+        make_reader(stale, freshness_seconds=5).snapshot_for("INV-DEMO-001")
 
     unstable = StationSnapshot(stable=False)
     assert make_reader(unstable).status()["disponible"] is False
     with pytest.raises(SharedScaleReadError, match="estable"):
         make_reader(unstable).snapshot_for("INV-DEMO-001")
+
+
+def test_shared_reader_does_not_invent_age_limit_without_ticket_policy():
+    delayed = StationSnapshot(age_seconds=60)
+    capture = make_reader(delayed).snapshot_for("INV-DEMO-001")
+    assert capture["reading_id"] == "READ-1"
 
 
 def test_shared_reader_restart_does_not_reuse_replayed_claim():

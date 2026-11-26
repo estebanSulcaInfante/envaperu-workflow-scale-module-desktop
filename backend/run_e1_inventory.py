@@ -17,7 +17,7 @@ def main(argv=None):
     parser.add_argument("--production-station-url", default="http://127.0.0.1:5050")
     parser.add_argument("--port", default=5196, type=int)
     parser.add_argument("--db", type=Path, default=BACKEND / "instance" / "e1-inventory.sqlite3")
-    parser.add_argument("--shared-freshness-seconds", default=5.0, type=float)
+    parser.add_argument("--shared-freshness-seconds", default=None, type=float)
     parser.add_argument("--central", help="URL HTTPS de Central; el token se toma solo de MESA_CENTRAL_TOKEN")
     parser.add_argument("--open-browser", action="store_true")
     args = parser.parse_args(argv)

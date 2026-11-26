@@ -45,11 +45,11 @@ def _weight_kg(value) -> str:
 class SharedProductionScaleReader:
     """Vista de solo lectura del lector singleton de Producción E1."""
 
-    def __init__(self, station_url: str, *, freshness_seconds: float = 5.0,
+    def __init__(self, station_url: str, *, freshness_seconds: float | None = None,
                  timeout_seconds: float = 1.0, opener=None, clock=None,
                  station_name: str = "Balanza de producción · PESAJE-PLANTA-01"):
         self.station_url = station_url.rstrip("/")
-        self.freshness_seconds = float(freshness_seconds)
+        self.freshness_seconds = None if freshness_seconds is None else float(freshness_seconds)
         self.timeout_seconds = float(timeout_seconds)
         self._opener = opener or urlopen
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -145,7 +145,10 @@ class SharedProductionScaleReader:
                 and reading["kg"] and reading["received_at_utc"] and reading["reading_id"]
             )
             received_at = _parse_utc(reading["received_at_utc"]) if reading["received_at_utc"] else None
-            stale = received_at is None or self._age_seconds(received_at) > self.freshness_seconds
+            stale = received_at is None or (
+                self.freshness_seconds is not None
+                and self._age_seconds(received_at) > self.freshness_seconds
+            )
             available = available and not stale
             message = "Balanza de producción E1 lista; captura fresca requerida." if available else (
                 "Lectura de Estación 1 vencida; espere una medición fresca." if stale
@@ -186,7 +189,10 @@ class SharedProductionScaleReader:
         if not reading["received_at_utc"] or not reading["reading_id"]:
             raise SharedScaleReadError("Estación 1 no entregó identidad de medición fresca")
         received_at = _parse_utc(reading["received_at_utc"])
-        if self._age_seconds(received_at) > self.freshness_seconds:
+        if (
+            self.freshness_seconds is not None
+            and self._age_seconds(received_at) > self.freshness_seconds
+        ):
             raise SharedScaleReadError("La lectura de Estación 1 caducó; repita con una medición fresca")
         token_reading_id = str(reading["reading_id"])
         with self._lock:

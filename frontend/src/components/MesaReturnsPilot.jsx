@@ -213,16 +213,12 @@ function UnitIdentity({ unit, label = 'Identidad seleccionada' }) {
   );
 }
 
-function returnLabelPreviewUrl(code) {
-  return `/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}.svg?formato=50x50`;
-}
-
 function ReturnPrintControls({ code, kind = 'retorno' }) {
   const [printerStatus, setPrinterStatus] = useState(null);
   const [printerName, setPrinterName] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
-  const previewUrl = returnLabelPreviewUrl(code);
+  const previewUrl = `/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}.svg?formato=50x50`;
 
   const loadPrinters = async () => {
     setBusy(true);
@@ -254,7 +250,7 @@ function ReturnPrintControls({ code, kind = 'retorno' }) {
 
   return (
     <div className="mesa-return-print-controls">
-      <img className="mesa-return-sticker-preview" src={previewUrl} alt={`Vista previa del sticker${kind === 'identidad' ? '' : ' 2up'} de ${code}`} />
+      <img className="mesa-return-sticker-preview" src={previewUrl} alt={`Etiqueta de ${code}`} />
       <a href={previewUrl} target="_blank" rel="noreferrer">Abrir vista previa{kind === 'identidad' ? '' : ' 2up'}</a>
       <button type="button" className="btn btn-secondary" onClick={loadPrinters} disabled={busy}>
         {busy ? 'Consultando…' : 'Seleccionar impresora Windows'}
@@ -829,7 +825,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       <div className="mesa-section-heading"><div><h2 id={headingId}>{headingText}</h2></div></div>
       {pendingUnion && (
         <section className="mesa-pending-union" aria-label="Unión pendiente de pesaje">
-          <div className="mesa-pending-copy"><span>Unión pendiente</span><strong>{pendingUnion.code}</strong><p>Imprima la etiqueta y escanee sus barras antes de pesar la unión.</p><ul className="mesa-pending-origins">{pendingUnion.origins.map((origin) => <li key={origin.code}>{origin.code} · {otContext(origin)}</li>)}</ul><img className="mesa-label-preview" src={returnLabelPreviewUrl(pendingUnion.code)} alt={`Etiqueta de ${pendingUnion.code}`} /></div>
+          <div className="mesa-pending-copy"><span>Unión pendiente</span><strong>{pendingUnion.code}</strong><p>Imprima la etiqueta y escanee sus barras antes de pesar la unión.</p><ul className="mesa-pending-origins">{pendingUnion.origins.map((origin) => <li key={origin.code}>{origin.code} · {otContext(origin)}</li>)}</ul></div>
           <div className="mesa-pending-actions">
             <ReturnPrintControls code={pendingUnion.code} kind="identidad" />
             {!receivingPending && (
@@ -935,7 +931,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                 </div>
               )}
               <button type="button" className="btn btn-primary mesa-wide-action" onClick={receive} disabled={!receiveUnit || !receiveReady || controlsDisabled || Boolean(alreadyReceived)}>{busy ? 'Capturando y confirmando…' : alreadyReceived ? 'Ingreso ya registrado' : 'Pesar y recibir'}</button>
-               {receiveResult && <section className="mesa-success-result" aria-label="Retorno confirmado"><div className="mesa-success-copy"><strong>{receiveResult.net_kg} kg netos registrados</strong><span>Movimiento único confirmado para {receiveResult.code} · {receiptTime(receiveResult.created_at)}</span>{receiveResult.origins?.length > 0 && <span>Procedencias: {receiveResult.origins.map((origin) => `${origin.code} · ${otContext(origin)}`).join(' · ')}</span>}</div><img className="mesa-label-preview" src={returnLabelPreviewUrl(receiveResult.code)} alt={`Etiqueta de ${receiveResult.code}`} /><ReturnPrintControls code={receiveResult.code} /></section>}
+               {receiveResult && <section className="mesa-success-result" aria-label="Retorno confirmado"><div className="mesa-success-copy"><strong>{receiveResult.net_kg} kg netos registrados</strong><span>Movimiento único confirmado para {receiveResult.code} · {receiptTime(receiveResult.created_at)}</span>{receiveResult.origins?.length > 0 && <span>Procedencias: {receiveResult.origins.map((origin) => `${origin.code} · ${otContext(origin)}`).join(' · ')}</span>}</div><ReturnPrintControls code={receiveResult.code} /></section>}
             </div>
            </section>
          <aside className="mesa-reference-column mesa-tools" aria-label="Herramientas de la estación">

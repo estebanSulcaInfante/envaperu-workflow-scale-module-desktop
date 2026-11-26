@@ -545,6 +545,17 @@ def _require_reweigh_scope(connection, session_id, code):
         )
 
 
+def _pending_projection(connection):
+    """Return the exact pending-row projection used by the full state."""
+    return [
+        dict(row)
+        for row in connection.execute(
+            "SELECT codigo, articulo_id AS articulo, zona_id AS zona, estado, bruto, tara, neto "
+            "FROM inv_pendientes ORDER BY codigo"
+        )
+    ]
+
+
 def _state(connection):
     _sync_returns(connection)
     zones = [dict(row) for row in connection.execute("SELECT id, nombre FROM inv_zonas ORDER BY id")]
@@ -568,13 +579,7 @@ def _state(connection):
             )
         ]
         sessions.append({**dict(row), "lecturas": readings})
-    pending = [
-        dict(row)
-        for row in connection.execute(
-            "SELECT codigo, articulo_id AS articulo, zona_id AS zona, estado, bruto, tara, neto "
-            "FROM inv_pendientes ORDER BY codigo"
-        )
-    ]
+    pending = _pending_projection(connection)
     movements = [dict(row) for row in connection.execute("SELECT * FROM inv_movimientos ORDER BY id")]
     prelabels = [
         {"codigo": row["codigo"], "label_id": row["label_id"],
@@ -706,7 +711,10 @@ def register_inventory_routes(app):
 
     @app.get(f"{BASE}/estado")
     def inventory_status():
-        return jsonify(_state(_db()))
+        connection = _db()
+        if request.args.get("vista") == "pendientes":
+            return jsonify(pendientes=_pending_projection(connection))
+        return jsonify(_state(connection))
 
     @app.get(f"{BASE}/sesiones-repesaje")
     def reweigh_sessions():

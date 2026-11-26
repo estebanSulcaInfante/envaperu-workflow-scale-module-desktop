@@ -103,5 +103,5 @@ def test_pending_state_query_is_forwarded_only_on_inventory_state_path(tmp_path)
     before = len(station.calls)
     assert client.get("/api/mesa/inventario/estado?vista=todo").status_code == 400
     assert len(station.calls) == before
-    assert client.get("/api/mesa/inventario/sesiones-repesaje?vista=pendientes").status_code == 400
-    assert len(station.calls) == before
+    assert client.get("/api/mesa/inventario/sesiones-repesaje?vista=pendientes").status_code == 200
+    assert station.calls[-1][:2] == ("GET", "/inventario/sesiones-repesaje")

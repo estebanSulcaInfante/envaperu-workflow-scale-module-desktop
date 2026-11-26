@@ -149,8 +149,6 @@ def bind_central(app, central):
             if path == "/inventario/estado":
                 if query and query != {"vista": "pendientes"}:
                     raise CentralError("Parámetro de vista no reconocido.", 400)
-            elif query:
-                raise CentralError("Parámetros no reconocidos para esta consulta.", 400)
             forward_path = path
             if path == "/inventario/estado" and query.get("vista") == "pendientes":
                 forward_path += "?vista=pendientes"

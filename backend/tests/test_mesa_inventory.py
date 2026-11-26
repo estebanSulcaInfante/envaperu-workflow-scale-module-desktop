@@ -76,6 +76,27 @@ def test_state_exposes_four_zones_catalog_prelabels_and_fixtures(client):
     assert all({"id", "zona", "estado", "lecturas"} <= set(item) for item in state["sesiones"])
 
 
+def test_pending_view_reuses_exact_projection_for_confirmation_and_reweigh(client):
+    code = client.post(
+        "/api/mesa/inventario/antiguas",
+        json={"codigo": "", "articulo": "ART-ASA-BLANCA", "zona": "Z-ALMACEN-PIEZAS", "clave": "pending-view-reweigh"},
+    ).get_json()["codigo"]
+    db_path = client.application.config["MESA_DB_PATH"]
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("UPDATE inv_mangas SET estado = 'PENDIENTE_REPESAJE' WHERE codigo = ?", (code,))
+        connection.execute(
+            "UPDATE inv_pendientes SET estado = 'PENDIENTE_REPESAJE' WHERE codigo = ?", (code,)
+        )
+        connection.commit()
+
+    full = inventory_state(client)
+    filtered = client.get("/api/mesa/inventario/estado?vista=pendientes")
+    assert filtered.status_code == 200
+    assert filtered.get_json() == {"pendientes": full["pendientes"]}
+    row = next(item for item in filtered.get_json()["pendientes"] if item["codigo"] == code)
+    assert row["estado"] == "PENDIENTE_REPESAJE"
+
+
 def test_session_reads_without_stock_can_delete_wrong_read_and_close(client):
     opened = client.post("/api/mesa/inventario/sesiones", json={"zona": "Z-ALMACEN-PIEZAS", "clave": "ses-001"})
     session_id = opened.get_json()["id"]

@@ -589,6 +589,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       notify({ type: 'info', text: `${candidate.codigo} resuelta. Captura el peso estable para continuar.` });
       return true;
     } catch (error) {
+      setScanner(raw);
       notify({ type: 'error', text: operationMessage(error, 'No se pudo resolver el QR para repesaje.') });
       return false;
     } finally {
@@ -953,10 +954,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
     });
   };
 
-  const scanMesa = async (event) => {
-    event?.preventDefault();
-    const rawScan = scanner.trim();
-    if (!rawScan) return;
+  const resolveMesaScan = async (rawScan) => {
     if (pending || weighingResult) {
       setPending(null);
       setGross('');
@@ -1055,6 +1053,19 @@ export default function MesaInventory({ initialView = 'c66' }) {
       return;
     }
     await resolveReweighCandidate(rawScan);
+  };
+
+  const mesaBusy = scanBusy || reweighBusy || weighingBusy || scaleBusy || reweighScaleBusy;
+  const scanMesa = async (event) => {
+    event.preventDefault();
+    const rawScan = scanner.trim();
+    if (!rawScan || mesaBusy) return;
+    setScanBusy(true);
+    try {
+      await resolveMesaScan(rawScan);
+    } finally {
+      setScanBusy(false);
+    }
   };
 
   useEffect(() => {
@@ -1407,7 +1418,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
         <div className="mesa-inventory-panel-heading">
           <div>
             <h2>Repesaje opcional de inventario</h2>
-            <p>Elige el conteo y la habitación donde encontraste la manga. Puedes repesar stock sin registrarlo primero en C66; guardar e imprimir no ajustan stock.</p>
+            <p>Para repesar una manga en stock, elige el conteo y la habitación donde la encontraste.</p>
           </div>
         </div>
         <div className="mesa-inventory-form-grid mesa-inventory-reweigh-context">
@@ -1464,7 +1475,6 @@ export default function MesaInventory({ initialView = 'c66' }) {
           </div>
           <span className={`mesa-inventory-scale ${accuraMode && scaleStatus.disponible ? 'ready' : ''}`}>⚖ {inventoryScaleLabel}</span>
         </div>
-        {renderReweigh()}
         <form className="mesa-inventory-scan-form" onSubmit={scanMesa}>
           <label htmlFor="mesa-inventory-scan">Escanear manga</label>
           <div>
@@ -1472,6 +1482,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
               ref={scanRef}
               id="mesa-inventory-scan"
               value={scanner}
+              readOnly={mesaBusy}
               onChange={(event) => setScanner(event.target.value)}
               placeholder="Código o sticker"
               autoComplete="off"
@@ -1479,13 +1490,14 @@ export default function MesaInventory({ initialView = 'c66' }) {
             <button
               type="submit"
               className="mesa-inventory-btn primary"
-              disabled={!scanner.trim()}
+              disabled={!scanner.trim() || mesaBusy}
             >
-              Buscar
+              {scanBusy || reweighBusy ? 'Buscando…' : 'Buscar'}
             </button>
           </div>
           <small>También puedes escribir el código y pulsar Enter.</small>
         </form>
+        {renderReweigh()}
         {scaleStatusWarning && <div className="mesa-scale-warning-wrap"><p className="mesa-scale-warning" role="status">{scaleStatusWarning}</p><button type="button" className="mesa-inventory-btn secondary" onClick={() => refreshScaleStatus().catch(() => {})} disabled={scaleBusy || weighingBusy}>Reintentar estado de balanza</button></div>}
         <div
           className="mesa-inventory-pending-list"

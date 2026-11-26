@@ -249,11 +249,22 @@ function ReweighLabelPreview({ repesajeId, codigo }) {
   const svgUrl = `${INVENTORY_API}/repesajes/${encodeURIComponent(repesajeId)}/etiqueta.svg?formato=50x50`;
   const tsplUrl = `${INVENTORY_API}/repesajes/${encodeURIComponent(repesajeId)}/etiqueta.tspl?formato=50x50`;
   const printUrl = `${INVENTORY_API}/repesajes/${encodeURIComponent(repesajeId)}/etiqueta/print`;
+  const printStorageKey = `mesa.inventario.repesaje.print.${repesajeId}`;
   const [printerStatus, setPrinterStatus] = useState(null);
   const [printerName, setPrinterName] = useState('');
   const [printState, setPrintState] = useState(null);
   const [printerBusy, setPrinterBusy] = useState(false);
-  const [printKey, setPrintKey] = useState(() => newKey());
+  const [printKey, setPrintKey] = useState(() => {
+    try {
+      const stored = localStorage.getItem(printStorageKey);
+      if (stored) return stored;
+      const key = newKey();
+      localStorage.setItem(printStorageKey, key);
+      return key;
+    } catch {
+      return newKey();
+    }
+  });
 
   const loadPrinters = async () => {
     setPrinterBusy(true);
@@ -285,7 +296,9 @@ function ReweighLabelPreview({ repesajeId, codigo }) {
         throw error;
       }
       setPrintState({ type: 'success', text: `2 copias enviadas a la cola Windows ${value.printer_name}.` });
-      setPrintKey(newKey());
+      const nextKey = newKey();
+      setPrintKey(nextKey);
+      try { localStorage.setItem(printStorageKey, nextKey); } catch { /* almacenamiento no disponible */ }
     } catch (error) {
       setPrintState({
         type: 'error',

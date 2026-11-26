@@ -350,12 +350,13 @@ describe('MesaInventory', () => {
       if (url.endsWith('/sesiones-repesaje')) return answer({ sesiones: [{ id: 'S1', nombre: 'Conteo' }], zonas: [{ id: 'Z1', nombre: 'C66' }] });
       if (url.endsWith('/repesaje-candidato')) return answer({ codigo: 'C66-001', pieza: 'TAPA', color: 'AZUL', zona: 'Z1', zona_anterior: 'Z1', neto: '1.500' });
       if (url.endsWith('/repesajes')) return answer({ codigo: 'C66-001', repesaje_id: 'R-PRINT', bruto: '2.000', tara: '0.100', neto: '1.900', neto_anterior: '1.500', diferencia: '0.400' }, 201);
+      if (url.endsWith('/repesajes/R-PRINT/etiqueta')) return answer({ codigo: 'C66-001', pieza: 'TAPA', color: 'AZUL', bruto: '2.000', tara: '0.100', neto: '1.900', neto_anterior: '1.500', diferencia: '0.400' });
       if (url === '/api/mesa/printer/status') return answer({ available: ['TSC-ESTACION-2'], connected: true });
       if (url.endsWith('/etiqueta/print')) return answer({ error: 'Emisión incierta', safe_to_retry: false }, 503);
       return answer({});
     });
     stubFetch(fetcher);
-    render(<MesaInventory initialView="mesa" />);
+    const mounted = render(<MesaInventory initialView="mesa" />);
     fireEvent.change(await screen.findByLabelText('Sesión abierta de conteo'), { target: { value: 'S1' } });
     fireEvent.change(screen.getByLabelText('Zona del hallazgo'), { target: { value: 'Z1' } });
     const scanner = screen.getByLabelText('Escanear QR o código para repesaje');
@@ -369,6 +370,17 @@ describe('MesaInventory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Imprimir 2 copias' }));
     await screen.findByRole('alert');
     expect(screen.getByRole('alert').textContent).toContain('no reintente el par');
+    const firstPrint = fetcher.mock.calls.find(([url]) => url.endsWith('/etiqueta/print'));
+    const firstPrintKey = JSON.parse(firstPrint[1].body).print_key;
+    mounted.unmount();
+    render(<MesaInventory initialView="mesa" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Seleccionar impresora Windows' }));
+    fireEvent.change(await screen.findByLabelText('Cola Windows'), { target: { value: 'TSC-ESTACION-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir 2 copias' }));
+    await screen.findByRole('alert');
+    const printCalls = fetcher.mock.calls.filter(([url]) => url.endsWith('/etiqueta/print'));
+    expect(printCalls).toHaveLength(2);
+    expect(JSON.parse(printCalls[1][1].body).print_key).toBe(firstPrintKey);
   });
 });
 

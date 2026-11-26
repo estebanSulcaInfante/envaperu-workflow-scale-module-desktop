@@ -13,6 +13,7 @@ from app.routes.balanza import get_last_scale_snapshot
 from app.runtime.token_store import read_configured_station_token
 from app.services.central_api_client import CentralApiClient, CentralApiError
 from app.services.scm_prelabel_service import ScmLabelFormatError, ScmPrelabelService
+from app.services.scale_arbitration import ScaleClaimConflict, claim_reading
 
 
 class ScmWeighingLocalError(RuntimeError):
@@ -259,6 +260,21 @@ class ScmWeighingService:
                     "SCALE_READING_UNSTABLE",
                     "F2 requiere una lectura NET estable de la balanza.",
                 )
+            if snapshot.get("reading_id"):
+                try:
+                    claim_reading(
+                        reading_id=snapshot["reading_id"], purpose="PRODUCTION",
+                        owner=current_app.config.get("STATION_CODE", "PESAJE-PLANTA-01"),
+                        operation_id=operation_id,
+                        weight_kg=f"{float(snapshot['peso_kg']):.3f}",
+                        received_at_utc=snapshot["received_at_utc"].isoformat(),
+                    )
+                except ScaleClaimConflict as error:
+                    raise ScmWeighingLocalError(
+                        "SCALE_READING_CLAIMED",
+                        "La lectura está reservada por otra operación; espere una medición fresca.",
+                        status=409,
+                    ) from error
             gross = Decimal(str(snapshot["peso_kg"])).quantize(Decimal("0.001"))
             payload = {
                 "label_id": label_id,
@@ -379,6 +395,21 @@ class ScmWeighingService:
                     "SCALE_READING_UNSTABLE",
                     "El control requiere una lectura estable de la balanza.",
                 )
+            if snapshot.get("reading_id"):
+                try:
+                    claim_reading(
+                        reading_id=snapshot["reading_id"], purpose="PRODUCTION",
+                        owner=current_app.config.get("STATION_CODE", "PESAJE-PLANTA-01"),
+                        operation_id=operation_id,
+                        weight_kg=f"{float(snapshot['peso_kg']):.3f}",
+                        received_at_utc=snapshot["received_at_utc"].isoformat(),
+                    )
+                except ScaleClaimConflict as error:
+                    raise ScmWeighingLocalError(
+                        "SCALE_READING_CLAIMED",
+                        "La lectura está reservada por otra operación; espere una medición fresca.",
+                        status=409,
+                    ) from error
             gross = Decimal(str(snapshot["peso_kg"])).quantize(Decimal("0.001"))
             payload = {
                 "label_id": label_id,

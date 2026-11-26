@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from flask import Blueprint, current_app, jsonify, request
 from app.services.scale_service import get_scale_service
 from app import socketio
+from app.services.scale_arbitration import ScaleClaimConflict, claim_reading
+import hashlib
 
 balanza_bp = Blueprint('balanza', __name__)
 
@@ -11,6 +13,7 @@ _last_weight = {
     'peso_kg': None,
     'stable': False,
     'received_at_utc': None,
+    'reading_id': None,
 }
 
 
@@ -21,6 +24,9 @@ def _on_weight_received(weight: float):
     # backend conserva esa atestación y F2 no acepta un peso enviado por UI.
     _last_weight['stable'] = True
     _last_weight['received_at_utc'] = datetime.now(timezone.utc)
+    _last_weight['reading_id'] = hashlib.sha256(
+        f"{_last_weight['received_at_utc'].isoformat()}|{weight:.3f}".encode()
+    ).hexdigest()[:32]
     # Emitir instantáneamente a todos los clientes conectados
     socketio.emit('peso', {'peso_kg': weight})
 
@@ -132,6 +138,7 @@ def desconectar():
     _last_weight['peso_kg'] = None
     _last_weight['stable'] = False
     _last_weight['received_at_utc'] = None
+    _last_weight['reading_id'] = None
     socketio.emit('balanza_status', {'connected': False, 'listening': False, 'port': service.port})
     return jsonify({'status': 'ok', 'connected': False})
 
@@ -150,6 +157,7 @@ def iniciar_escucha():
     _last_weight['peso_kg'] = None
     _last_weight['stable'] = False
     _last_weight['received_at_utc'] = None
+    _last_weight['reading_id'] = None
     
     service = get_scale_service()
     
@@ -200,7 +208,40 @@ def ultimo_peso():
             _last_weight['received_at_utc'].isoformat()
             if _last_weight['received_at_utc'] else None
         ),
+        'reading_id': _last_weight['reading_id'],
     })
+
+
+@balanza_bp.route('/lecturas/claim', methods=['POST'])
+def claim_scale_reading():
+    """Consume persistentemente una lectura para un único propósito."""
+    payload = request.get_json(silent=True) or {}
+    reading_id = str(payload.get('reading_id') or '').strip()
+    purpose = str(payload.get('purpose') or '').strip().upper()
+    owner = str(payload.get('owner') or '').strip()
+    operation_id = payload.get('operation_id')
+    if request.remote_addr not in {None, '127.0.0.1', '::1'}:
+        return jsonify(code='SCALE_CLAIM_LOOPBACK_ONLY', error='La reserva de balanza solo está disponible en loopback.'), 403
+    if purpose != 'INVENTARIO' or owner != 'ESTACION-1-INV':
+        return jsonify(code='SCALE_CLAIM_IDENTITY_INVALID', error='La reserva HTTP solo admite Inventario E1.'), 403
+    snapshot = get_last_scale_snapshot()
+    if not reading_id or reading_id != snapshot.get('reading_id'):
+        return jsonify(code='SCALE_READING_NOT_CURRENT', error='La lectura ya no es la medición vigente.'), 409
+    if not snapshot.get('stable') or snapshot.get('peso_kg') is None:
+        return jsonify(code='SCALE_READING_UNSTABLE', error='La lectura no está estable.'), 409
+    if not owner:
+        return jsonify(code='SCALE_CLAIM_OWNER_REQUIRED', error='Falta el propietario de la operación.'), 422
+    try:
+        result = claim_reading(
+            reading_id=reading_id, purpose=purpose, owner=owner,
+            operation_id=operation_id, weight_kg=f"{float(snapshot['peso_kg']):.3f}",
+            received_at_utc=snapshot['received_at_utc'].isoformat(),
+        )
+    except ScaleClaimConflict as error:
+        return jsonify(code='SCALE_READING_CLAIMED', error=str(error)), 409
+    except ValueError as error:
+        return jsonify(code='SCALE_CLAIM_INVALID', error=str(error)), 422
+    return jsonify(result), 200 if result.get('replayed') else 201
 
 
 def get_last_scale_snapshot():

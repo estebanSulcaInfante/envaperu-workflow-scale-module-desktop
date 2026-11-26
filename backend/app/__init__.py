@@ -189,6 +189,9 @@ def create_app(config_overrides=None, static_dir=None, start_workers=None):
 
         from app.services.monitoring_service import initialize_station_monitoring
 
+        from app.services.scale_arbitration import ensure_scale_arbitration_table
+        ensure_scale_arbitration_table()
+
         initialize_station_monitoring(app)
     
     # Start background sync (solo si está habilitado)

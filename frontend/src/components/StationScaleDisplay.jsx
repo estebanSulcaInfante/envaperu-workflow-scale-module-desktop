@@ -14,9 +14,10 @@ export default function StationScaleDisplay({
   const deviceName = status.nombre || 'Accura';
   const manual = status.modo === 'manual';
   const live = status.kg_en_vivo ?? status.kg;
-  const hasReading = automatic && status.disponible && hasLiveScaleReading(live);
+  const connected = status.conectada ?? status.disponible;
+  const hasReading = automatic && connected && hasLiveScaleReading(live);
   const value = manual ? manualKg : hasReading ? live : null;
-  const style = manual ? 'manual' : automatic && status.disponible ? 'connected' : 'disconnected';
+  const style = manual ? 'manual' : automatic && connected ? 'connected' : 'disconnected';
   let label = 'Lectura de la balanza';
   let hint = status.mensaje || 'Esperando conexión con la balanza';
   if (manual) {

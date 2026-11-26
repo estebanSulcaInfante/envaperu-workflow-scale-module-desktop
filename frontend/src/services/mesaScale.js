@@ -34,6 +34,7 @@ function normalizeScaleStatus(value) {
     mensaje: String(value?.mensaje || ''),
   };
   if (value?.nombre) normalized.nombre = String(value.nombre);
+  if (typeof value?.conectada === 'boolean') normalized.conectada = value.conectada;
   return normalized;
 }
 

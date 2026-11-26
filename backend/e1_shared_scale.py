@@ -206,10 +206,11 @@ class SharedProductionScaleReader:
             return {
                 "modo": "accura",
                 "nombre": self.station_name,
+                "conectada": reading["connected"] and reading["listening"],
                 "disponible": available,
                 "base": "KG",
-                "kg": reading["kg"],
-                "kg_en_vivo": reading["kg"],
+                "kg": reading["kg"] if not stale else None,
+                "kg_en_vivo": reading["kg"] if not stale else None,
                 "estable": reading["stable"],
                 "mensaje": message,
                 "reading_id": reading["reading_id"],

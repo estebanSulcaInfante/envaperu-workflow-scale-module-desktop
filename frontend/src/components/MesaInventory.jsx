@@ -361,7 +361,7 @@ function StateSummary({ state }) {
   );
 }
 
-export default function MesaInventory({ initialView = 'c66' }) {
+export default function MesaInventory({ initialView = 'c66', stationName = '' }) {
   const lanMode = !['localhost', '127.0.0.1', '::1', ''].includes(
     globalThis.location?.hostname || '',
   );
@@ -526,17 +526,20 @@ export default function MesaInventory({ initialView = 'c66' }) {
       : null;
   }, [reweighGross, reweighTare]);
   const accuraMode = scaleStatus.modo === 'accura';
+  const scaleName = scaleStatus.nombre || 'Accura';
+  const scaleLabel = scaleStatus.nombre || 'Balanza Accura';
+  const captureCopy = scaleStatus.nombre ? `Lectura de ${scaleName}` : 'Lectura Accura';
   const manualMode = scaleStatus.modo === 'manual';
   const liveScaleKg = scaleStatus.kg_en_vivo ?? scaleStatus.kg;
   const scaleHasWeight = Boolean(parseWeight(liveScaleKg) && Number(String(liveScaleKg).replace(',', '.')) > 0);
-  const inventoryScaleReady = accuraMode && scaleStatus.disponible && scaleStatus.estable !== false && ['GS', 'NT'].includes(scaleStatus.base) && scaleHasWeight;
+  const inventoryScaleReady = accuraMode && scaleStatus.disponible && scaleStatus.estable !== false && ['GS', 'NT', 'KG'].includes(scaleStatus.base) && scaleHasWeight;
   const inventoryScaleLabel = !accuraMode
     ? (manualMode ? 'Balanza manual' : 'Balanza sin configurar')
     : !scaleStatus.disponible
-      ? 'Balanza Accura no disponible'
+      ? `${scaleLabel} no disponible`
       : inventoryScaleReady
-        ? 'Balanza Accura lista'
-        : 'Balanza Accura conectada · esperando lectura';
+        ? `${scaleLabel} lista`
+        : `${scaleLabel} conectada · esperando lectura`;
   const activeSession = state.sesiones.find((item) => item.id === sessionId);
   const articleNameForReading = (reading) => {
     const id = reading.articulo || state.mangas.find(
@@ -624,7 +627,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       if (!capture.kg || !parseWeight(capture.kg)) throw new Error('La balanza no entregó un peso estable.');
       setReweighGross(capture.kg);
       setReweighCapture({ source: 'accura', stable: true, scale_token: capture.token, base: capture.base, captured_at: capture.captured_at });
-      notify({ type: 'success', text: `Lectura Accura capturada · ${capture.kg} kg bruto.` });
+      notify({ type: 'success', text: `${captureCopy} capturada · ${capture.kg} kg bruto.` });
     } catch (error) {
       notify({ type: 'error', text: scaleErrorMessage(error, 'No se pudo capturar el peso estable.') });
     } finally {
@@ -1097,7 +1100,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
     try {
       const latest = await refreshScaleStatus();
       if (latest.modo !== 'accura' || !latest.disponible) {
-        notify({ type: 'error', text: latest.mensaje || 'Accura no está disponible. Reintente cuando la estación indique ST.' });
+        notify({ type: 'error', text: latest.mensaje || `${scaleName} no está disponible. Reintente cuando la estación indique una lectura estable.` });
         return;
       }
       const latestLiveKg = latest.kg_en_vivo ?? latest.kg;
@@ -1110,8 +1113,8 @@ export default function MesaInventory({ initialView = 'c66' }) {
         notify({ type: 'error', text: 'Confirme que la balanza está sin tara para usar esta lectura como peso bruto.' });
         return;
       }
-      if (!['GS', 'NT'].includes(scaleBase)) {
-        notify({ type: 'error', text: 'La base de la balanza Accura no permite pesar inventario.' });
+      if (!['GS', 'NT', 'KG'].includes(scaleBase)) {
+        notify({ type: 'error', text: 'La base kg de la balanza no está disponible para Inventario.' });
         return;
       }
       const code = cleanCode(pending.codigo);
@@ -1123,7 +1126,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
       if (!weight || Number(weight) <= 0) throw new Error('La balanza no devolvió un peso válido.');
       scaleCaptures.current.set(code, { operationId, token: value.token, base: scaleBase });
       setGross(weight);
-      notify({ type: 'success', text: `Lectura Accura capturada para ${code}: ${weight} kg.` });
+      notify({ type: 'success', text: `${captureCopy} capturada para ${code}: ${weight} kg.` });
     } catch (error) {
       notify({ type: 'error', text: scaleErrorMessage(error, 'No se pudo capturar la lectura. Reintente con el mismo código.') });
     } finally {
@@ -1273,7 +1276,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
     const captureDisabled = !inventoryScaleReady || scaleBusy || reweighScaleBusy || weighingBusy || needsNtTareConfirmation;
     const capture = captureTarget === 'reweigh' ? captureReweighWeight : captureInventoryWeight;
     return (
-      <section className="panel mesa-inventory-scale-panel" aria-label="Visor Accura">
+      <section className="panel mesa-inventory-scale-panel" aria-label={`Visor ${scaleName}`}>
         <h2 className="panel-header">Lectura de balanza</h2>
         <div className="panel-body mesa-inventory-scale-body">
           <StationScaleDisplay
@@ -1309,7 +1312,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
                 disabled={captureDisabled}
               >
                 {captureTarget === 'reweigh'
-                  ? (reweighScaleBusy ? 'Leyendo Accura…' : 'Leer bruto estable en Accura')
+                  ? (reweighScaleBusy ? `Leyendo ${scaleName}…` : `Leer bruto estable en ${scaleName}`)
                   : (scaleBusy ? 'Leyendo…' : 'Leer balanza')}
               </button>
             </div>
@@ -1526,7 +1529,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
             </div>
             <p className="mesa-inventory-hint">
               Neto medido <strong>{reweighNet !== null && reweighNet > 0 ? reweighNet.toFixed(3) : '—'} kg</strong>.
-              {accuraMode && !reweighCapture?.scale_token && ' Capture una lectura estable de la Accura.'}
+              {accuraMode && !reweighCapture?.scale_token && ` Capture una lectura estable de ${scaleName}.`}
               {manualMode && ' Peso ingresado manualmente.'}
             </p>
             <button type="button" className="mesa-inventory-btn primary" onClick={saveReweigh} disabled={reweighBusy || !reweighGross || reweighNet === null || reweighNet <= 0 || (accuraMode && !reweighCapture?.scale_token) || (reweighCapture?.base === 'NT' && !reweighTareConfirmedForNt) || (candidatePreviousZone !== reweighZone && !reweighZoneConfirmed)}>{reweighBusy ? 'Guardando…' : 'Guardar repesaje'}</button>
@@ -1638,7 +1641,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
         {pending && !weighingResult && (
           <section
             className="mesa-inventory-weighing"
-            aria-label={`Balanza ${accuraMode ? 'Accura' : 'manual'}`}
+            aria-label={`Balanza ${accuraMode ? scaleName : 'manual'}`}
           >
             <div className="mesa-inventory-weight-display">
               <div>
@@ -1679,8 +1682,8 @@ export default function MesaInventory({ initialView = 'c66' }) {
             <p id="inventory-weight-hint" className="mesa-inventory-hint">
               {accuraMode
                 ? (scaleStatus.base === 'GS'
-                  ? (scaleHasWeight ? 'Accura entrega bruto (GS); la tara se informa localmente una sola vez.' : (scaleStatus.mensaje || 'Accura conectada · espere estabilización y vuelva a leer'))
-                  : 'Accura entrega NT. Confirme que la balanza está sin tara para tratar la lectura como bruto antes de descontar la tara local.')
+                  ? (scaleHasWeight ? `${scaleName} entrega bruto (GS); la tara se informa localmente una sola vez.` : (scaleStatus.mensaje || `${scaleName} conectada · espere estabilización y vuelva a leer`))
+                  : `${scaleName} entrega NT. Confirme que la balanza está sin tara para tratar la lectura como bruto antes de descontar la tara local.`)
                 : 'Entrada manual explícita · use coma o punto, hasta 3 decimales. El neto debe ser mayor que 0.'}
             </p>
             {((gross && !parseWeight(gross)) ||
@@ -1976,7 +1979,7 @@ export default function MesaInventory({ initialView = 'c66' }) {
           <h1>
             {lanMode
               ? 'Inventario de piezas'
-              : '⚖️ Sistema de Pesado - ENVAPERU'}
+              : stationName || '⚖️ Sistema de Pesado - ENVAPERU'}
           </h1>
 
           {lanMode && <p>{selectedZoneName}</p>}

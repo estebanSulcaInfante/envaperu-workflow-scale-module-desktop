@@ -11,6 +11,7 @@ export default function StationScaleDisplay({
   status, manualKg, manualLabel = 'Peso bruto manual', manualHint = 'Entrada manual explícita', forReturns = false,
 }) {
   const automatic = status.modo === 'accura';
+  const deviceName = status.nombre || 'Accura';
   const manual = status.modo === 'manual';
   const live = status.kg_en_vivo ?? status.kg;
   const hasReading = automatic && status.disponible && hasLiveScaleReading(live);
@@ -22,23 +23,23 @@ export default function StationScaleDisplay({
     label = manualLabel;
     hint = manualHint;
   } else if (automatic) {
-    label = status.base === 'GS' ? 'Lectura viva de Accura · bruto' : 'Lectura viva de Accura';
+    label = status.base === 'GS' ? `Lectura viva de ${deviceName} · bruto` : `Lectura viva de ${deviceName}`;
     if (hasReading) {
       if (status.estable === false) {
         hint = forReturns ? 'Estabilizando · espere ST antes de recibir.' : 'Estabilizando · espere antes de capturar el peso.';
       } else if (!forReturns && !status.base) {
-        hint = 'Esperando una lectura de la Accura con base NT o GS.';
+        hint = `Esperando una lectura de ${deviceName} con base NT, GS o kg.`;
       } else if (forReturns && status.base === 'NT' && Number(live) <= 0) {
         hint = 'Peso NETO debe ser mayor que 0 kg para recibir.';
       } else if (!forReturns && Number(String(live).replace(',', '.')) <= 0) {
         hint = 'Para capturar el peso, coloque la manga en la balanza.';
       } else {
-        hint = `Accura · base ${status.base || 'sin base'} · ${status.base === 'GS' ? 'bruto' : 'lectura viva'}`;
+        hint = `${deviceName} · base ${status.base || 'sin base'} · ${status.base === 'GS' ? 'bruto' : 'lectura viva'}`;
       }
     }
   }
   const accessibleLabel = forReturns && (automatic || manual)
-    ? `Lectura ${automatic && status.base === 'GS' ? 'bruta' : 'neta'} ${automatic ? 'Accura' : 'manual'}`
+    ? `Lectura ${automatic && status.base === 'GS' ? 'bruta' : 'neta'} ${automatic ? deviceName : 'manual'}`
     : label;
   return (
     <div className={`scm-live-weight ${style}`} aria-label={accessibleLabel}>

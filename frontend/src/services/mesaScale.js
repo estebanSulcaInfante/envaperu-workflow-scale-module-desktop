@@ -3,6 +3,7 @@ export const MESA_SCALE_CAPTURE_URL = '/api/mesa/balanza/capturas';
 
 export const EMPTY_SCALE = Object.freeze({
   modo: null,
+  nombre: null,
   disponible: false,
   base: null,
   kg: null,
@@ -19,8 +20,8 @@ export function hasLiveScaleReading(value) {
 
 function normalizeScaleStatus(value) {
   const mode = value?.modo === 'manual' || value?.modo === 'accura' ? value.modo : null;
-  const base = value?.base === 'NT' || value?.base === 'GS' ? value.base : null;
-  return {
+  const base = ['NT', 'GS', 'KG'].includes(value?.base) ? value.base : null;
+  const normalized = {
     modo: mode,
     disponible: value?.disponible === true,
     base,
@@ -31,6 +32,8 @@ function normalizeScaleStatus(value) {
     estable: typeof value?.estable === 'boolean' ? value.estable : null,
     mensaje: String(value?.mensaje || ''),
   };
+  if (value?.nombre) normalized.nombre = String(value.nombre);
+  return normalized;
 }
 
 async function readJsonResponse(response, fallbackMessage) {

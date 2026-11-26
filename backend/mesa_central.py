@@ -5,6 +5,7 @@ import os
 import socket
 import sqlite3
 import uuid
+import os
 from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
@@ -46,6 +47,8 @@ class CentralStation:
 
     def call(self, method, path, body=None, key=None):
         headers = {"Authorization": "Bearer " + self._token, "Content-Type": "application/json",
+                   "X-Station-Id": os.environ.get("MESA_CENTRAL_STATION_ID", "MESA-ESTACION-1"),
+                   "X-Station-Actor": os.environ.get("MESA_CENTRAL_ACTOR", "ESTACION-1-INV"),
                    "X-Correlation-ID": get_correlation_id() or str(uuid.uuid4())}
         if key:
             headers["Idempotency-Key"] = str(key)
@@ -112,7 +115,11 @@ def _measurement_envelope(db, path, data, key):
         if path.endswith(("pesajes", "repesajes")) and capture["base"] == "NT" and data.get("confirmar_sin_tara_indicador") is not True and not (
                 Decimal(str(data.get("tara", -1))) == 0 and data.get("confirmar_tara_cero") is True):
             raise CentralError("Confirma que la balanza está sin tarar.", 409)
-        data["captura"] = {k: capture[k] for k in ("token", "codigo", "kg", "base", "captured_at")}
+        data["captura"] = {
+            k: capture[k]
+            for k in ("token", "codigo", "kg", "base", "captured_at", "reading_id", "source")
+            if capture.get(k) is not None
+        }
         try:
             conn.execute("INSERT INTO mesa_envio_pesaje VALUES (?,?,?,?)",
                          (str(key), token, digest, json.dumps(data)))

@@ -50,10 +50,12 @@ CREATE TABLE IF NOT EXISTS mesa_scale_captures (
     token TEXT PRIMARY KEY,
     codigo TEXT NOT NULL,
     kg TEXT NOT NULL,
-    base TEXT NOT NULL CHECK (base IN ('NT', 'GS')),
+    base TEXT NOT NULL CHECK (base IN ('NT', 'GS', 'KG')),
     captured_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
-    used_at TEXT
+    used_at TEXT,
+    reading_id TEXT,
+    source TEXT
 );
 """
 
@@ -109,6 +111,14 @@ def _init_database(app: Flask) -> None:
         for column in ("scale_token", "scale_base", "scale_kg"):
             if column not in receipt_columns:
                 connection.execute(f"ALTER TABLE receipts ADD COLUMN {column} TEXT")
+        capture_columns = {row["name"] for row in connection.execute("PRAGMA table_info(mesa_scale_captures)")}
+        for column in ("reading_id", "source"):
+            if column not in capture_columns:
+                connection.execute(f"ALTER TABLE mesa_scale_captures ADD COLUMN {column} TEXT")
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_mesa_scale_capture_reading_id "
+            "ON mesa_scale_captures(reading_id) WHERE reading_id IS NOT NULL"
+        )
         if not app.extensions.get("mesa_central") and connection.execute("SELECT COUNT(*) FROM units").fetchone()[0] == 0:
             created_at = _utc_now()
             connection.executemany(
@@ -292,16 +302,39 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
             capture = reader.snapshot_for(code)
         except ValueError as error:
             raise MesaPilotError(str(error), 409)
-        connection.execute(
-            "INSERT INTO mesa_scale_captures (token, codigo, kg, base, captured_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                capture["token"], code, capture["kg"], capture["base"],
-                capture["captured_at"].isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-                datetime.fromtimestamp(capture["expires_at"], timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            ),
-        )
+        existing = connection.execute(
+            "SELECT token, codigo, kg, base, captured_at, expires_at, reading_id, source "
+            "FROM mesa_scale_captures WHERE reading_id = ?",
+            (capture.get("reading_id"),),
+        ).fetchone() if capture.get("reading_id") else None
+        if existing is not None:
+            if existing["codigo"] != code:
+                raise MesaPilotError("La lectura ya fue capturada para otra manga", 409)
+            return jsonify(**dict(existing), replayed=True), 200
+        try:
+            connection.execute(
+                "INSERT INTO mesa_scale_captures (token, codigo, kg, base, captured_at, expires_at, reading_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    capture["token"], code, capture["kg"], capture["base"],
+                    capture["captured_at"].isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                    datetime.fromtimestamp(capture["expires_at"], timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                    capture.get("reading_id"), capture.get("source"),
+                ),
+            )
+        except sqlite3.IntegrityError:
+            existing = connection.execute(
+                "SELECT token, codigo, kg, base, captured_at, expires_at, reading_id, source "
+                "FROM mesa_scale_captures WHERE reading_id = ?",
+                (capture.get("reading_id"),),
+            ).fetchone()
+            if existing is None:
+                raise
+            if existing["codigo"] != code:
+                raise MesaPilotError("La lectura ya fue capturada para otra manga", 409)
+            return jsonify(**dict(existing), replayed=True), 200
         return jsonify(
             token=capture["token"], codigo=code, kg=capture["kg"], base=capture["base"],
+            reading_id=capture.get("reading_id"), source=capture.get("source"),
             captured_at=capture["captured_at"].isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             expires_at=datetime.fromtimestamp(capture["expires_at"], timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         ), 201

@@ -1,11 +1,31 @@
 from datetime import datetime, timezone
+import hashlib
+import json
+from uuid import uuid4
+from xml.etree import ElementTree as ET
 
 import pytest
 
 from app.services.scm_prelabel_service import ScmPrelabelService
+from app.services.scm_post_reprint_service import PostReprintRenderer
 
 
 CODE = "OF000129-OT563-M004"
+
+
+def _assert_measured_width(svg, text, max_width):
+    root = ET.fromstring(svg)
+    for node in root.iter():
+        if "".join(node.itertext()) != text:
+            continue
+        size = int(float((node.get("font-size") or "14px").removesuffix("px")))
+        from PIL import ImageFont
+        font = ImageFont.truetype("C:/Windows/Fonts/ARIALNB.TTF", size)
+        measured = font.getlength(text)
+        forced = float(node.get("textLength") or measured)
+        assert min(measured, forced) <= max_width + 1
+        return
+    raise AssertionError(f"Texto no encontrado: {text}")
 
 
 def _payload(version, **extra):
@@ -141,6 +161,7 @@ def test_e1_cierre_variante_catalogo_conserva_snapshot_completo(monkeypatch):
     ScmPrelabelService().generate_tspl({"labels": [_label(payload)]})
     assert calls and "VARIANTE" in calls[0]
     assert "REGADERA PLAYA CHICA" in calls[0]
+    assert 'x="99" y="184"' in calls[0]
 
 
 def test_e1_cierre_usa_ot_efectiva_y_hora_de_emision(monkeypatch):
@@ -168,4 +189,89 @@ def test_e1_cierre_usa_ot_efectiva_y_hora_de_emision(monkeypatch):
     assert "HT-380 EFECTIVA" in calls[0]
     assert "NOCHE" in calls[0]
     assert "OT ORIGINAL NO USAR" not in calls[0]
-    assert "24/11/2026 12:38" in calls[0]
+    assert 'Hora: 12:38' in calls[0]
+    assert 'Hora: 24/11/2026 12:38' not in calls[0]
+
+
+def test_post6_reprint_is_authorized_without_changing_post5_history(monkeypatch):
+    payload = _payload(
+        "POSTPESAJE_TSPL_6",
+        document_type="POSTPESAJE",
+        peso_neto_real_kg="6.100",
+    )
+    payload.pop("qr")
+    item = {
+        "copy_job_id": str(uuid4()),
+        "job_kind": "POSTPESAJE_COPY",
+        "renderer_version": PostReprintRenderer.VERSION,
+        "copias": 1,
+        "source_label_id": str(uuid4()),
+        "source_pesaje_id": str(uuid4()),
+        "payload": payload,
+    }
+    item["payload_hash"] = hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+    class Graphics:
+        @staticmethod
+        def svg_commands(svg, x):
+            return f"BAR {x},0,400,400"
+
+        @staticmethod
+        def svg_preview(svg):
+            return "<svg/>"
+
+    monkeypatch.setattr(ScmPrelabelService, "_e1_graphics", staticmethod(lambda: Graphics))
+    tspl, svg = PostReprintRenderer().render(item)
+    assert "BAR 24,0,400,400" in tspl
+    assert "QRCODE" not in tspl
+    assert "POSTPESAJE_TSPL_6" in json.dumps(item["payload"])
+
+
+def test_e1_long_text_is_measured_and_kept_inside_cells():
+    service = ScmPrelabelService()
+    machine = "MAQUINA DE EXTRUSION HT-380-A-LINEA-LARGA"
+    piece = "PIEZA DE MUESTRA CON DESCRIPCION OPERATIVA EXTRA LARGA"
+    color = "VERDE ESMERALDA SOLIDO DE ALTA RESISTENCIA"
+    variant = "VARIANTE DE CATALOGO CON DESCRIPCION DE AUDITORIA MUY LARGA"
+    pre = _payload(
+        "PREPESAJE_TSPL_6",
+        maquina=machine,
+        pieza=piece,
+        color=color,
+        op="OP-000129-EXTRUSION-LARGA",
+    )
+    pre_svg = service._e1_svg(pre, "PREPESAJE", "24/11/2026 12:38")
+    assert piece in pre_svg and color in pre_svg and pre["op"] in pre_svg
+    _assert_measured_width(pre_svg, f"PZA: {piece}", 377)
+    _assert_measured_width(pre_svg, f"COLOR: {color}", 377)
+
+    post = _payload(
+        "POSTPESAJE_TSPL_6",
+        document_type="POSTPESAJE",
+        maquina=machine,
+        maquinista="MAQUINISTA CON NOMBRE OPERATIVO EXTRA LARGO",
+        pieza=piece,
+        color=color,
+        peso_neto_real_kg="6.100",
+        identidad_producto={
+            "version": 1,
+            "mode": "CATALOG_SNAPSHOT",
+            "captured_at": "2026-11-24T12:00:00Z",
+            "pieza": {"id": "pz-1", "nombre": piece, "version": 1},
+            "color": {"nombre": color, "source": "MANGA_SNAPSHOT"},
+            "variante": {
+                "sku": "SKU-1",
+                "nombre": variant,
+                "catalog_version": "1",
+                "source": "MANGA_SNAPSHOT",
+            },
+            "provenance": {"fixture": "long-text"},
+        },
+    )
+    post_svg = service._e1_svg(post, "POSTPESAJE", "24/11/2026 12:38")
+    assert piece in post_svg and color in post_svg and variant in post_svg
+    assert 'x="99" y="184"' in post_svg
+    _assert_measured_width(post_svg, variant, 285)
+    _assert_measured_width(post_svg, f"Maquinista: MAQUINISTA CON NOMBRE OPERATIVO EXTRA LARGO", 210)

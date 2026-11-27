@@ -58,7 +58,9 @@ class PostReprintRenderer:
             raise ValueError('La fuente contiene controles no imprimibles')
         if not historical and (payload.get('document_type') != 'POSTPESAJE' or payload.get('qr')):
             raise ValueError('Solo se admiten comprobantes POSTPESAJE sin QR nuevo')
-        if not historical and (payload.get('template') or {}).get('version') != 'POSTPESAJE_TSPL_5':
+        if not historical and (payload.get('template') or {}).get('version') not in {
+            'POSTPESAJE_TSPL_5', 'POSTPESAJE_TSPL_6'
+        }:
             raise ValueError('Plantilla fuente no compatible; requiere revision')
         if historical and payload.get('qr'):
             raise ValueError('La copia histórica no admite QR nuevo')

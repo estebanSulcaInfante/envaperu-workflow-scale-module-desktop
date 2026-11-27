@@ -4,11 +4,13 @@ import json
 import hashlib
 import base64
 import io
+import os
 import re
 import textwrap
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import qrcode
@@ -320,9 +322,10 @@ class ScmPrelabelService:
             # procedencia del valor de unidades.
             quantity_label = "CONTEO FINAL"
         fabricated_theoretical = payload.get("peso_fabricado_teorico_kg")
-        if fabricated_theoretical is None and template_version != (
-            "POSTPESAJE_TSPL_5"
-        ):
+        if fabricated_theoretical is None and template_version not in {
+            "POSTPESAJE_TSPL_5",
+            "POSTPESAJE_TSPL_6",
+        }:
             fabricated_theoretical = payload.get("kg_produccion_ot")
         return {
             "title": (
@@ -710,11 +713,12 @@ class ScmPrelabelService:
         return plant_label_graphics
 
     @staticmethod
-    def _e1_text(x, y, value, size=14, *, anchor="start"):
+    def _e1_text(x, y, value, size=14, *, anchor="start", text_length=None):
+        length_attr = "" if text_length is None else f' textLength="{text_length}" lengthAdjust="spacingAndGlyphs"'
         return (
             f'<text x="{x}" y="{y}" font-family="Arial" '
             f'font-stretch="condensed" font-size="{size}px" '
-            f'font-weight="700" text-anchor="{anchor}" fill="#111">'
+            f'font-weight="700" text-anchor="{anchor}" fill="#111"{length_attr}>'
             f'{escape(str(value if value is not None else ""), quote=True)}</text>'
         )
 
@@ -736,6 +740,28 @@ class ScmPrelabelService:
                 return True
         return False
 
+    @classmethod
+    def _e1_fit_text(cls, x, y, value, max_width, size=14, *, anchor="start", min_size=8):
+        """Fit measured Arial Narrow Bold text inside its physical cell."""
+        text = str(value if value is not None else "")
+        if not text:
+            return cls._e1_text(x, y, text, size, anchor=anchor)
+        try:
+            from PIL import ImageFont
+            font_path = os.environ.get("SCM_ARIAL_NARROW_BOLD") or str(
+                Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "ARIALNB.TTF"
+            )
+            measured = ImageFont.truetype(font_path, size).getlength(text)
+            if measured <= max_width:
+                return cls._e1_text(x, y, text, size, anchor=anchor)
+            fitted = max(min_size, int(size * max_width / measured))
+            fitted_width = ImageFont.truetype(font_path, fitted).getlength(text)
+            if fitted_width <= max_width:
+                return cls._e1_text(x, y, text, fitted, anchor=anchor)
+            return cls._e1_text(x, y, text, fitted, anchor=anchor, text_length=max_width)
+        except (ImportError, OSError, AttributeError, ValueError):
+            return cls._e1_text(x, y, text, size, anchor=anchor)
+
     @staticmethod
     def _e1_operational_context(payload):
         """Use the effective OT snapshot for machine and shift when present."""
@@ -751,6 +777,17 @@ class ScmPrelabelService:
             "turno": effective.get("turno") or effective.get("turno_nombre") or payload.get("turno") or "",
         }
 
+    @staticmethod
+    def _e1_correlativo(payload, *, padded=False):
+        value = payload.get("correlativo")
+        if value is None:
+            value, _ = ScmPrelabelService._manga_number(payload)
+        try:
+            numeric = int(str(value))
+        except (TypeError, ValueError):
+            return str(value)
+        return f"{numeric:03d}" if padded else str(numeric)
+
     @classmethod
     def _e1_prelabel_svg(cls, payload, printed_at):
         code = str(payload.get("codigo_manga") or "").strip()
@@ -762,9 +799,7 @@ class ScmPrelabelService:
             of_value = match.group(1) if match else code
         if re.fullmatch(r"OF\d+", of_value, re.IGNORECASE):
             of_value = f"OF-{of_value[2:]}"
-        correlativo = payload.get("correlativo")
-        if correlativo is None:
-            correlativo, _ = cls._manga_number(payload)
+        correlativo = cls._e1_correlativo(payload)
         kg = payload.get("kg_teoricos")
         if kg is None:
             kg = payload.get("kg_estimados")
@@ -788,20 +823,20 @@ class ScmPrelabelService:
             '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
             cls._e1_line(7, 99, 393, 99), cls._e1_line(7, 245, 393, 245),
             cls._e1_line(260, 99, 260, 245),
-            cls._e1_text(200, 42, of_value, 38, anchor="middle"),
-            cls._e1_text(16, 71, f"PZA: {payload.get('pieza') or payload.get('pieza_color') or ''}"),
-            cls._e1_text(16, 92, f"COLOR: {payload.get('color') or ''}"),
+            cls._e1_fit_text(200, 42, of_value, 245, 38, anchor="middle"),
+            cls._e1_fit_text(16, 71, f"PZA: {payload.get('pieza') or payload.get('pieza_color') or ''}", 377),
+            cls._e1_fit_text(16, 92, f"COLOR: {payload.get('color') or ''}", 377),
         ]
         y = 119 if not payload.get("op") else 114
         step = 17 if payload.get("op") else 19
         for label, value in rows:
-            parts.append(cls._e1_text(16, y, f"{label}: {'' if value is None else value}", 14))
+            parts.append(cls._e1_fit_text(16, y, f"{label}: {'' if value is None else value}", 377))
             y += step
         number = str(correlativo)
         parts.append(cls._e1_text(326, 184, number, 74, anchor="middle"))
         for left, top, width, height in _code128_b_bars(code):
             parts.append(f'<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="#111" data-role="barcode" />')
-        parts.append(cls._e1_text(200, 362, code, 15, anchor="middle"))
+        parts.append(cls._e1_fit_text(200, 362, code, 370, 15, anchor="middle"))
         parts.append("</svg>")
         return "".join(parts)
 
@@ -809,19 +844,17 @@ class ScmPrelabelService:
     def _e1_header(cls, payload):
         code = str(payload.get("codigo_manga") or "")
         context = cls._e1_operational_context(payload)
-        number = payload.get("correlativo")
-        if number is None:
-            number, _ = cls._manga_number(payload)
+        number = cls._e1_correlativo(payload, padded=True)
         return [
             '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
             cls._e1_line(7, 82, 393, 82), cls._e1_line(134, 8, 134, 82), cls._e1_line(282, 8, 282, 82),
             cls._e1_line(7, 113, 393, 113), cls._e1_text(70, 25, "MÁQUINA", 14, anchor="middle"),
             cls._e1_text(208, 25, "FECHA Y TURNO", 14, anchor="middle"), cls._e1_text(337, 25, "MANGA", 14, anchor="middle"),
-            cls._e1_text(70, 65, context["maquina"], 22, anchor="middle"),
-            cls._e1_text(208, 48, payload.get("fecha_ot"), 14, anchor="middle"),
-            cls._e1_text(208, 70, context["turno"], 17, anchor="middle"),
+            cls._e1_fit_text(70, 65, context["maquina"], 120, 22, anchor="middle"),
+            cls._e1_fit_text(208, 48, payload.get("fecha_ot"), 140, 14, anchor="middle"),
+            cls._e1_fit_text(208, 70, context["turno"], 140, 17, anchor="middle"),
             cls._e1_text(337, 66, number, 28, anchor="middle"),
-            cls._e1_text(16, 104, "ID DE MANGA", 14), cls._e1_text(122, 104, code, 17),
+            cls._e1_text(16, 104, "ID DE MANGA", 14), cls._e1_fit_text(122, 104, code, 265, 17),
         ]
 
     @classmethod
@@ -852,22 +885,22 @@ class ScmPrelabelService:
         parts.extend(cls._e1_header(payload))
         parts.extend([cls._e1_line(7, 180 if not variant else 193, 393, 180 if not variant else 193),
                       cls._e1_line(7, net_rule, 393, net_rule), cls._e1_line(7, 322, 393, 322),
-                      cls._e1_text(16, 127, "PIEZA", 14), cls._e1_text(16, 145 if variant else 153, piece, 22),
-                      cls._e1_text(16, 165 if variant else 174, "COLOR", 14), cls._e1_text(83, 165 if variant else 174, color, 20, anchor="start"),
+                      cls._e1_text(16, 127, "PIEZA", 14), cls._e1_fit_text(16, 145 if variant else 153, piece, 377, 22),
+                      cls._e1_text(16, 165 if variant else 174, "COLOR", 14), cls._e1_fit_text(83, 165 if variant else 174, color, 301, 20, anchor="start"),
                       cls._e1_text(16, net_label_y, net_label, 17), cls._e1_text(384, net_value_y, f"{cls._e1_kg(values['net'])} kg", 34, anchor="end"),
                       cls._e1_text(16, details[0], contribution_label, 14), cls._e1_text(384, details[0], contribution_text, 14, anchor="end")])
         if not is_control and values["fabricated_theoretical"] is not None:
             parts.append(cls._e1_text(16, details[1], "Peso fabricado teórico", 14))
             parts.append(cls._e1_text(384, details[1], f"{cls._e1_kg(values['fabricated_theoretical'])} kg", 14, anchor="end"))
         if variant:
-            parts.extend([cls._e1_text(16, 184, "VARIANTE", 14), cls._e1_text(83, 184, variant, 14)])
+            parts.extend([cls._e1_text(16, 184, "VARIANTE", 14), cls._e1_fit_text(99, 184, variant, 285, 14)])
         show_units = (not is_control and values["quantity"] is not None and not cls._e1_is_kg(payload))
         if show_units:
             parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14), cls._e1_text(384, details[2], f"{values['quantity']} un.", 14, anchor="end")])
         parts.extend([
             cls._e1_text(16, 336, order, 10),
-            cls._e1_text(16, 350, f"Maquinista: {payload.get('maquinista') or ''}", 14),
-            cls._e1_text(384, 350, f"Hora: {printed_at or payload.get('hora') or ''}", 14, anchor="end"),
+            cls._e1_fit_text(16, 350, f"Maquinista: {payload.get('maquinista') or ''}", 210, 14),
+            cls._e1_text(384, 350, f"Hora: {str(printed_at or payload.get('hora') or '').split()[-1]}", 14, anchor="end"),
         ])
         parts.extend(cls._e1_footer("MANGA ABIERTA" if is_control else "MANGA CERRADA"))
         parts.append("</svg>")

@@ -56,11 +56,12 @@ describe('ScmWeighing', () => {
     scmWeighingApi.resolve.mockResolvedValue({ data: context });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
-    fireEvent.change(scanner, { target: { value: 'qr' } });
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
+    fireEvent.change(scanner, { target: { value: 'OF000129-OT563-M004' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
 
     expect(await screen.findByText('Listo para cierre final')).toBeTruthy();
+    expect(scmWeighingApi.resolve).toHaveBeenCalledWith('OF000129-OT563-M004');
     expect(screen.getByLabelText('Solo control de peso').checked).toBe(false);
     fireEvent.keyDown(window, { key: 'F2' });
 
@@ -85,7 +86,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
 
@@ -111,7 +112,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-sin-control' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -137,7 +138,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-con-control' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -158,7 +159,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-tecla-sostenida' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -173,7 +174,7 @@ describe('ScmWeighing', () => {
     scmWeighingApi.resolve.mockResolvedValue({ data: { ...context, continuidad: {} } });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-sin-clave' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -202,7 +203,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-reabierto' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -225,7 +226,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-reabierto-sin-aumento' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Sin aumento desde el último control');
@@ -248,7 +249,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-control-directo' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -275,8 +276,8 @@ describe('ScmWeighing', () => {
       },
     });
     render(<ScmWeighing peso={13.5} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), { target: { value: 'qr-k11-final' } });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), { target: { value: 'qr-k11-final' } });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
     fireEvent.click(screen.getByRole('button', { name: 'Pesar manga (F2)' }));
     await waitFor(() => expect(scmWeighingApi.confirm).toHaveBeenCalledTimes(1));
@@ -298,8 +299,8 @@ describe('ScmWeighing', () => {
       },
     });
     render(<ScmWeighing peso={13.5} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), { target: { value: 'qr-k11-control' } });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), { target: { value: 'qr-k11-control' } });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
     fireEvent.click(screen.getByLabelText('Solo control de peso'));
     fireEvent.keyDown(window, { key: 'F2' });
@@ -317,7 +318,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-cierre-incierto' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -344,7 +345,7 @@ describe('ScmWeighing', () => {
     }));
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-cierre-protegido' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -372,7 +373,7 @@ describe('ScmWeighing', () => {
     scmWeighingApi.resolve.mockResolvedValue({ data: context });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -399,7 +400,7 @@ describe('ScmWeighing', () => {
     scmWeighingApi.resolve.mockResolvedValue({ data: context });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -432,7 +433,7 @@ describe('ScmWeighing', () => {
     });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-armado' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
 
@@ -457,8 +458,8 @@ describe('ScmWeighing', () => {
       bloqueos_pesaje: { completar_final: { codigo: 'BLOQUEO', mensaje, recuperacion, responsable: 'CENTRAL' } },
     } });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), { target: { value: 'qr' } });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), { target: { value: 'qr' } });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
     expect(await screen.findByText(mensaje)).toBeTruthy();
     expect(screen.getByText(recuperacion)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Pesar manga (F2)' }).disabled).toBe(true);
@@ -473,7 +474,7 @@ describe('ScmWeighing', () => {
       ...context, continuidad: { ultimo_control: { peso_neto_kg: '10.000' } },
     } });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('OP0084-OT001-M001');
@@ -504,7 +505,7 @@ describe('ScmWeighing', () => {
     } });
 
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-transparente' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
 
@@ -532,7 +533,7 @@ describe('ScmWeighing', () => {
     } });
 
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-fucsia' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
 
@@ -545,7 +546,7 @@ describe('ScmWeighing', () => {
     scmWeighingApi.resolve.mockResolvedValueOnce({ data: context })
       .mockRejectedValueOnce({ response: { data: { message: 'Etiqueta invalidada' } } });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr1' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('OP0084-OT001-M001');
@@ -562,7 +563,7 @@ describe('ScmWeighing', () => {
     let finish;
     scmWeighingApi.control.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('OP0084-OT001-M001');
@@ -585,7 +586,7 @@ describe('ScmWeighing', () => {
     scmWeighingApi.resolve.mockResolvedValue({ data: context });
     scmWeighingApi.control.mockRejectedValue({ response: { data: { message: 'Respuesta perdida' } } });
     render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('OP0084-OT001-M001');
@@ -637,10 +638,10 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"type":"SCM_MANGA_LABEL"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), {
       key: 'Enter',
     });
 
@@ -698,7 +699,7 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'primer-qr' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain(
@@ -748,10 +749,10 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"type":"SCM_MANGA_LABEL"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
 
     expect(await screen.findByText('OP0084-OT001-M001')).toBeTruthy();
     expect(screen.queryByRole('button', {
@@ -803,10 +804,10 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"type":"SCM_MANGA_LABEL"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
     await screen.findByText('OA000321-OT777-M001');
 
     fireEvent.keyDown(window, { key: 'F2' });
@@ -848,10 +849,10 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"type":"SCM_MANGA_LABEL"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
 
     expect(await screen.findByText(
       'Producto terminado · PT-000120 · Jarra grande armada',
@@ -911,10 +912,10 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"type":"SCM_MANGA_LABEL"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
     await screen.findByText('OP0084-OT001-M001');
 
     expect(screen.getByRole('img', { name: 'Pieza de la manga activa' }).getAttribute('src'))
@@ -932,7 +933,7 @@ describe('ScmWeighing', () => {
     expect(await screen.findByText('Avance en kg registrado')).toBeTruthy();
     expect(screen.getByText(/Peso neto real 3.700 kg · aporte desde control anterior 1.500 kg/i)).toBeTruthy();
     expect(screen.getByText(/QR de preetiqueta preservado · sin conteo · impresión IMPRESA/i)).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByLabelText('QR de manga SCM'));
+    expect(document.activeElement).toBe(screen.getByLabelText('Código de barras o QR de manga'));
     expect(screen.queryByLabelText('Conteo acumulado de unidades')).toBeNull();
     expect(screen.getByRole('button', { name: 'Pesar manga (F2)' }).disabled).toBe(true);
     expect(screen.getByText('Pesaje registrado · escanee el siguiente QR')).toBeTruthy();
@@ -950,10 +951,10 @@ describe('ScmWeighing', () => {
     fireEvent.keyDown(window, { key: 'F2' });
     expect(scmWeighingApi.control).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"label_id":"same-label"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
     await waitFor(() => expect(scmWeighingApi.resolve).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('button', { name: 'Pesar manga (F2)' }).disabled).toBe(false);
 
@@ -986,10 +987,10 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"type":"SCM_MANGA_LABEL"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
     await screen.findByText('OP0084-OT001-M001');
 
     expect(screen.queryByLabelText('Cierre final parcial — no continuará abierta')).toBeNull();
@@ -1018,8 +1019,8 @@ describe('ScmWeighing', () => {
     } });
     render(<ScmWeighing peso={5.07} listening centralState="ONLINE" onConnect={vi.fn()} />);
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), { target: { value: 'qr' } });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), { key: 'Enter' });
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), { target: { value: 'qr' } });
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), { key: 'Enter' });
 
     expect(await screen.findByText('Peso fabricado teórico')).toBeTruthy();
     expect(screen.getByText('6.700 kg')).toBeTruthy();
@@ -1073,10 +1074,10 @@ describe('ScmWeighing', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.change(screen.getByLabelText('Código de barras o QR de manga'), {
       target: { value: '{"v":1,"type":"SCM_MANGA_LABEL"}' },
     });
-    fireEvent.keyDown(screen.getByLabelText('QR de manga SCM'), {
+    fireEvent.keyDown(screen.getByLabelText('Código de barras o QR de manga'), {
       key: 'Enter',
     });
 

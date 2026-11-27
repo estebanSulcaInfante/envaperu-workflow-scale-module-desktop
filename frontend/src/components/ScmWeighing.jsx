@@ -472,8 +472,8 @@ export default function ScmWeighing({
                   resolveQr();
                 }
               }}
-              placeholder="Escanear QR de etiqueta PREPESAJE"
-              aria-label="QR de manga SCM"
+              placeholder="Escanea las barras o el QR de la preetiqueta"
+              aria-label="Código de barras o QR de manga"
             />
             <button
               className="btn btn-primary"

@@ -60,7 +60,7 @@ describe('ScmWeighing print retry', () => {
       });
 
     const firstView = render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-format-error' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -71,7 +71,7 @@ describe('ScmWeighing print retry', () => {
     expect(screen.getByText(/el pesaje esta confirmado; la etiqueta no fue emitida/i)).toBeTruthy();
     expect(screen.getByText(/no se releer.*ni se crear/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Reintentar solo emisi/ })).toBeTruthy();
-    expect(screen.getByLabelText('QR de manga SCM').disabled).toBe(true);
+    expect(screen.getByLabelText('Código de barras o QR de manga').disabled).toBe(true);
 
     const firstCall = scmWeighingApi.confirm.mock.calls[0];
     expect(sessionStorage.getItem('scm-weighing:pending-print:v1')).toBeTruthy();
@@ -135,7 +135,7 @@ describe('ScmWeighing print retry', () => {
       });
 
     const firstView = render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-    const scanner = screen.getByLabelText('QR de manga SCM');
+    const scanner = screen.getByLabelText('Código de barras o QR de manga');
     fireEvent.change(scanner, { target: { value: 'qr-uncertain' } });
     fireEvent.keyDown(scanner, { key: 'Enter' });
     await screen.findByText('Listo para cierre final');
@@ -166,7 +166,7 @@ describe('ScmWeighing print retry', () => {
     });
     try {
       render(<ScmWeighing peso={10.1} listening centralState="ONLINE" onConnect={vi.fn()} />);
-      const scanner = screen.getByLabelText('QR de manga SCM');
+      const scanner = screen.getByLabelText('Código de barras o QR de manga');
       fireEvent.change(scanner, { target: { value: 'qr-storage-failure' } });
       fireEvent.keyDown(scanner, { key: 'Enter' });
       await screen.findByText('Listo para cierre final');

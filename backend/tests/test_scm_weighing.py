@@ -67,6 +67,21 @@ def test_qr_compacto_resuelve_label_id_sin_contexto_duplicado():
     ) == label_id
 
 
+def test_lector_por_codigo_recupera_la_misma_pre_etiqueta_vigente():
+    from flask import Flask
+    from types import SimpleNamespace
+
+    code = "OF000129-OT10563-M004"
+    label_id = str(uuid4())
+    def by_code(scanned):
+        assert scanned == code
+        return {"label": {"public_id": label_id}, "can_weigh": False}
+    with Flask(__name__).app_context():
+        result = ScmWeighingService(client=SimpleNamespace(resolve_scm_manga_code=by_code)).resolve(code + "\r\n")
+    assert result["scanned_label_id"] == label_id
+    assert not result["can_weigh"]
+
+
 def test_qr_demo_local_resuelve_sin_consultar_central(tmp_path):
     database = tmp_path / "demo.db"
     app = create_app(

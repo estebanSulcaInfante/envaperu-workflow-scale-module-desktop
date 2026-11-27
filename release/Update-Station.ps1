@@ -396,6 +396,14 @@ if (-not $SkipRuntimeInstall) {
     if ($LASTEXITCODE -ne 0) { throw 'No se pudieron instalar las dependencias offline.' }
     & $newPython -m pip check
     if ($LASTEXITCODE -ne 0) { throw 'El runtime instalado tiene dependencias incompatibles.' }
+    $backendPath = Join-Path $releasePath 'backend'
+    if (Test-Path -LiteralPath (Join-Path $backendPath 'plant_label_graphics.py') -PathType Leaf) {
+        Push-Location -LiteralPath $backendPath
+        try {
+            & $newPython -c 'from plant_label_graphics import check_station_font; check_station_font()'
+            if ($LASTEXITCODE -ne 0) { throw 'Compruebe la instalación de Arial Narrow Bold en la cuenta operativa antes de activar las etiquetas.' }
+        } finally { Pop-Location }
+    }
 }
 elseif ($databaseExists -and -not (Test-Path -LiteralPath $newPython -PathType Leaf)) {
     throw '-SkipRuntimeInstall no puede omitir el runtime cuando existe una base autoritativa que debe respaldarse y migrarse.'

@@ -1,6 +1,7 @@
 """Connected SCM weighing coordinator; it never persists offline weighings."""
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -36,7 +37,8 @@ def parse_scm_label_id(raw_value):
     except json.JSONDecodeError:
         payload = {"label_id": value}
     if (
-        payload.get("type") not in (None, "SCM_MANGA_LABEL")
+        not isinstance(payload, dict)
+        or payload.get("type") not in (None, "SCM_MANGA_LABEL")
         or payload.get("v") not in (None, 1)
     ):
         raise ScmWeighingLocalError(
@@ -104,7 +106,9 @@ class ScmWeighingService:
         )
 
     def resolve(self, qr_value):
-        label_id = parse_scm_label_id(qr_value)
+        value = str(qr_value or "").strip()
+        is_code = len(value) <= 80 and re.fullmatch(r"[A-Z0-9]+-OT[0-9]+-M[0-9]+", value)
+        label_id = None if is_code else parse_scm_label_id(value)
         if (
             current_app.config.get("ALLOW_LOCAL_SCM_DEMO")
             and label_id == "00000000-0000-4000-8000-000000000101"
@@ -141,7 +145,11 @@ class ScmWeighingService:
                 },
             }
         client = self.client or self._central_client()
-        result = client.resolve_scm_manga_label(label_id)
+        if is_code:
+            result = client.resolve_scm_manga_code(value)
+            label_id = parse_scm_label_id(result.get("label", {}).get("public_id"))
+        else:
+            result = client.resolve_scm_manga_label(label_id)
         image_path = result.get("manga", {}).get("imagen_path")
         if isinstance(image_path, str) and image_path.startswith("/api/"):
             origin = getattr(client, "origin", None) or current_app.config.get(

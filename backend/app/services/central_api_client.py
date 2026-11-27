@@ -253,6 +253,13 @@ class CentralApiClient:
             operation="scm_manga_label_resolve",
         )
 
+    def resolve_scm_manga_code(self, code):
+        return self._request(
+            "GET",
+            f"/api/integration/v1/manga-labels/by-code/{code}/resolve",
+            operation="scm_manga_label_resolve",
+        )
+
     def confirm_scm_manga_weighing(self, operation_id, payload):
         return self._request(
             "POST",

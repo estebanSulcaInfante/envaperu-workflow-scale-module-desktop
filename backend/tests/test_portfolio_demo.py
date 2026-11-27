@@ -104,7 +104,7 @@ def test_public_edge_demo_runs_qr_weight_and_label_flow(tmp_path):
         assert control_result["continuidad_estado"] == "ACTIVA"
         assert control_result["control"]["conteo_acumulado_un"] is None
         assert control_result["manga"]["estado"] == "EN_LLENADO"
-        assert "AVANCE EN KG · SIN CONTEO" in control_result[
+        assert "AVANCE EN KG · SIN CONTEO" not in control_result[
             "print_result"
         ]["preview_svg"]
 

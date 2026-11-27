@@ -435,12 +435,17 @@ def test_control_sin_qr_prioriza_neto_aporte_y_termina_con_crlf(labels):
     tspl = service.generate_tspl(job)
     svg = service.generate_preview_svg(job)
 
-    assert "CONTROL · CONTINUA ABIERTA" in tspl
+    assert "MANGA ABIERTA" in tspl
+    assert "CONTROL · CONTINUA ABIERTA" not in tspl
     assert "PESO NETO REAL (kg)" in tspl
     assert "APORTE DESDE CONTROL ANTERIOR (kg)" in tspl
     assert "PESO ESTANDAR SEGUN UNIDADES" not in tspl
     assert "QRCODE" not in tspl
+    assert "AVANCE EN KG" not in tspl
+    assert "SIN QR" not in tspl
     assert "data:image/png;base64," not in svg
+    assert "AVANCE EN KG" not in svg
+    assert "SIN QR" not in svg
     assert tspl.endswith("PRINT 1,1\r\n")
 
 

@@ -1,10 +1,11 @@
 from copy import deepcopy
 import re
+from xml.etree import ElementTree as ET
 
 import pytest
 
 from app.services.scm_prelabel_service import ScmPrelabelService
-from test_scm_prelabels import _color_work_label, _post_weighing_label
+from test_scm_prelabels import _color_work_label, _control_weight_label, _post_weighing_label
 
 
 def _identity_product(piece, color, variant=None):
@@ -127,6 +128,28 @@ def test_structured_post_prints_explicit_pz_and_color_in_font2_without_footer():
     assert "PZ: TOLVA MUESTRA" in svg
     assert "COLOR: ROJO SOLIDO" in svg
     assert "SIN QR" not in svg
+
+
+def test_weight_status_is_a_centered_white_on_black_band_in_both_renderers():
+    service = ScmPrelabelService()
+    control = _control_weight_label("OF-DEMO-OT007-M002")
+    post = _post_weighing_label("OF-DEMO-OT007-M003")
+
+    for label, title in ((control, "MANGA ABIERTA"), (post, "MANGA CERRADA")):
+        for origin in (24, 464):
+            tspl = service._weight_column(origin, label, "07/10/2026 11:00")
+            left = origin + (400 - len(title) * 12) // 2
+            assert tspl.splitlines()[-3:] == [
+                f'TEXT {left},370,"2",0,1,1,"{title}"',
+                f'TEXT {left + 1},370,"2",0,1,1,"{title}"',
+                f'REVERSE {origin + 8},365,384,29',
+            ]
+            assert 'AVANCE EN KG' not in tspl and 'SIN QR' not in tspl
+            svg = ET.fromstring('<g>' + service._svg_weight_column(origin, label, "07/10/2026 11:00") + '</g>')
+            rect, text = list(svg)[-2:]
+            assert rect.tag == 'rect' and rect.get('fill') == '#111' and rect.get('y') == '365'
+            assert text.text == title and text.get('fill') == 'white'
+            assert text.get('text-anchor') == 'middle' and int(text.get('x')) == origin + 200
 
 
 def test_versioned_snapshot_prints_variant_only_when_not_exact_pz_plus_color():
@@ -253,7 +276,7 @@ def test_structured_post_wraps_without_truncating_and_keeps_worst_case_inside_la
     assert "..." not in tspl
     assert 'TEXT 32,243,"3"' not in tspl
     assert 'BAR 32,229,384,2' in tspl
-    assert 'TEXT 32,348,"1"' in tspl
+    assert 'TEXT 32,314,"1"' in tspl
 
     label["payload"]["color"] = "ROJO SOLIDO DE MUESTRA EXTRA"
     label["payload"]["identidad_producto"] = _identity_product(
@@ -263,7 +286,7 @@ def test_structured_post_wraps_without_truncating_and_keeps_worst_case_inside_la
     assert 'COLOR: ROJO SOLIDO DE MUESTRA' in worst_case_tspl
     assert '  EXTRA' in worst_case_tspl
     assert 'BAR 32,251,384,2' in worst_case_tspl
-    assert 'TEXT 32,370,"1"' in worst_case_tspl
+    assert 'TEXT 32,336,"1"' in worst_case_tspl
 
 
 @pytest.mark.parametrize(
@@ -281,7 +304,7 @@ def test_structured_post_wraps_without_truncating_and_keeps_worst_case_inside_la
             ['TEXT 32,108,"2",0,1,1,"COLOR: BLANCO SÓLIDO"'],
             130,
             ["VAR: TAPA DE ORGANIZADOR #2 BLANCO SÓLIDO"],
-            374,
+            340,
         ),
         (
             "PC-000188",
@@ -298,7 +321,7 @@ def test_structured_post_wraps_without_truncating_and_keeps_worst_case_inside_la
                 "VAR: BASE DE ORGANIZADOR #2 CONFITECA",
                 "  TRANSPARENTE TRANSPARENTE",
             ],
-            388,
+            354,
         ),
     ],
 )
@@ -325,6 +348,10 @@ def test_long_catalog_variants_use_native_font2_pz_color_and_font1_var(
         assert line in tspl
         assert line in svg
     assert f'TEXT 32,{expected_end - 12},"1"' in tspl
+    assert expected_end < service.STATUS_BAND_Y
+    order_nodes = [node for node in ET.fromstring("<g>" + svg + "</g>").iter("text")
+                   if "OF/OT:" in (node.text or "")]
+    assert len(order_nodes) == 1 and int(order_nodes[0].get("y")) + 3 < service.STATUS_BAND_Y
     assert '<text x="32" y="84" font-family="Arial, sans-serif" font-size="20"' in svg
     assert '<text x="32" y="106" font-family="Arial, sans-serif" font-size="20"' in svg
     assert (
@@ -372,7 +399,7 @@ def test_historical_post_long_name_wraps_without_identity_loss():
         assert line in tspl
         assert line in svg
     assert 'TEXT 32,126,"2",0,1,1,"PESO NETO FINAL (kg)"' in tspl
-    assert 'TEXT 32,352,"1"' in tspl
+    assert 'TEXT 32,346,"1"' in tspl
     assert "PESO NETO FINAL" in svg
     assert "QRCODE" not in tspl
 

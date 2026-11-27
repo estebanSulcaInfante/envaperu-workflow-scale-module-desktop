@@ -335,7 +335,8 @@ def test_control_lee_balanza_imprime_sin_qr_y_no_crea_pesaje_local(tmp_path):
             assert result["print_result"]["result"] == "IMPRESA"
             assert "PESO NETO REAL (kg)" in calls[3][1]
             assert "APORTE DESDE CONTROL ANTERIOR (kg)" in calls[3][1]
-            assert "AVANCE EN KG" in calls[3][1]
+            assert "AVANCE EN KG" not in calls[3][1]
+            assert "MANGA ABIERTA" in calls[3][1]
             assert "CONTEO ACUMULADO" not in calls[3][1]
             assert "PESO ESTANDAR SEGUN UNIDADES" not in calls[3][1]
             assert "QRCODE" not in calls[3][1]

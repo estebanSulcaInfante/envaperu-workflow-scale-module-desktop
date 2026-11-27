@@ -139,7 +139,7 @@ def test_historical_final_uses_dated_source_and_can_be_acknowledged(app):
     for output in (tspl, svg):
         assert output.count("OF000154-OT570-M003") == 2
         assert output.count("F.OT: 13/11/2026") == 2
-        assert output.count("AVANCE EN KG") == 2
+        assert "AVANCE EN KG" not in output
         if output.startswith("SIZE"):
             assert output.count(',"-"') == 2
         else:

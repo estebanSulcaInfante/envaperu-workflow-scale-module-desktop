@@ -79,6 +79,9 @@ class ScmPrelabelService:
     COMPACT_LINE_HEIGHT = 17
     COMPACT_SEPARATOR_Y = 224
     COMPACT_QR_Y = 240
+    STATUS_BAND_Y = 365
+    STATUS_BAND_HEIGHT = 29
+    STATUS_TEXT_Y = 370
 
     @classmethod
     def _dots_to_tspl_points(cls, dots):
@@ -294,8 +297,8 @@ class ScmPrelabelService:
             fabricated_theoretical = payload.get("kg_produccion_ot")
         return {
             "title": (
-                "FINAL · MANGA CERRADA"
-                if is_final else "CONTROL · CONTINUA ABIERTA"
+                "MANGA CERRADA"
+                if is_final else "MANGA ABIERTA"
             ),
             "net_label": (
                 "PESO NETO FINAL (kg)"
@@ -442,12 +445,11 @@ class ScmPrelabelService:
         # Font 3 at 2x2 occupies 48 dots; leave a four-dot safety gap.
         theoretical_y = net_value_y + 52
         bar_y = max(207, theoretical_y + 23 if values["fabricated_theoretical"] is not None else net_value_y + 52)
-        title_y = bar_y + 11
-        contribution_label_y = title_y + 28
+        contribution_label_y = bar_y + 5
         contribution_y = contribution_label_y + 18
         units_y = contribution_y + 36
         order_y = units_y + 26
-        if order_y + 12 > 398:
+        if order_y + 13 > cls.STATUS_BAND_Y:
             raise ValueError("Identidad PZ/COLOR excede la altura fisica disponible")
         return {
             "identity": rendered_identity,
@@ -455,12 +457,31 @@ class ScmPrelabelService:
             "net_value_y": net_value_y,
             "theoretical_y": theoretical_y,
             "bar_y": bar_y,
-            "title_y": title_y,
             "contribution_label_y": contribution_label_y,
             "contribution_y": contribution_y,
             "units_y": units_y,
             "order_y": order_y,
         }
+
+    @classmethod
+    def _status_tspl(cls, x, title):
+        # The TE200's built-in font 2 advances 12 dots and is 20 dots high.
+        left = x + (cls.STICKER_WIDTH - len(title) * 12) // 2
+        return [
+            f'TEXT {left},{cls.STATUS_TEXT_Y},"2",0,1,1,"{title}"',
+            f'TEXT {left + 1},{cls.STATUS_TEXT_Y},"2",0,1,1,"{title}"',
+            f'REVERSE {x + 8},{cls.STATUS_BAND_Y},{cls.STICKER_WIDTH - 16},{cls.STATUS_BAND_HEIGHT}',
+        ]
+
+    @classmethod
+    def _status_svg(cls, x, title):
+        return (
+            f'<rect x="{x + 8}" y="{cls.STATUS_BAND_Y}" width="{cls.STICKER_WIDTH - 16}" '
+            f'height="{cls.STATUS_BAND_HEIGHT}" fill="#111"/>'
+            f'<text x="{x + cls.STICKER_WIDTH // 2}" y="{cls.STATUS_TEXT_Y + 17}" '
+            'font-family="monospace" font-size="20" font-weight="700" '
+            f'text-anchor="middle" fill="white">{escape(title)}</text>'
+        )
 
     def _structured_post_weight_column(self, x, payload, values, order_context, operational_datetime):
         geometry = self._structured_post_column_values(payload, values, order_context)
@@ -496,20 +517,13 @@ class ScmPrelabelService:
             )
         commands.extend([
             f'BAR {x + 8},{geometry["bar_y"]},{self.STICKER_WIDTH - 16},2',
-            f'TEXT {x + 8},{geometry["title_y"]},"3",0,1,1,"{_safe(values["title"], 38)}"',
             f'TEXT {x + 8},{geometry["contribution_label_y"]},"1",0,1,1,"{values["contribution_label"]}"',
             f'TEXT {x + self.STICKER_WIDTH - 8 - 24 * len(contribution_text)},{geometry["contribution_y"]},"4",0,1,1,"{contribution_text}"',
         ])
         if values["shows_units"]:
-            commands.extend([
-                f'TEXT {x + 8},{geometry["units_y"]},"2",0,1,1,"{values["quantity_label"]}: {_safe(values["quantity"], 10)} UN"',
-                f'TEXT {x + 8},{geometry["order_y"]},"1",0,1,1,"{_safe(order_context, 46)}"',
-            ])
-        else:
-            commands.extend([
-                f'TEXT {x + 8},{geometry["units_y"]},"2",0,1,1,"AVANCE EN KG - SIN CONTEO"',
-                f'TEXT {x + 8},{geometry["order_y"]},"1",0,1,1,"{_safe(order_context, 46)}"',
-            ])
+            commands.append(f'TEXT {x + 8},{geometry["units_y"]},"2",0,1,1,"{values["quantity_label"]}: {_safe(values["quantity"], 10)} UN"')
+        commands.append(f'TEXT {x + 8},{geometry["order_y"]},"1",0,1,1,"{_safe(order_context, 46)}"')
+        commands.extend(self._status_tspl(x, values["title"]))
         return "\n".join(commands)
 
     def _weight_column(self, x, item, printed_at):
@@ -562,27 +576,17 @@ class ScmPrelabelService:
                 f'"PESO FABRICADO TEORICO (kg): '
                 f'{_safe(values["fabricated_theoretical"], 9)}"'
             )
+        detail_shift = min(legacy_shift, 20)
         commands.extend((
             f'BAR {x + 8},{207 + legacy_shift},{self.STICKER_WIDTH - 16},2',
-            f'TEXT {x + 8},{218 + legacy_shift},"3",0,1,1,"{_safe(values["title"], 38)}"',
-            f'TEXT {x + 8},{246 + legacy_shift},"1",0,1,1,"{values["contribution_label"]}"',
-            f'TEXT {contribution_x},{(264 + legacy_shift) if is_post else 244},"4",0,1,1,"{contribution_text}"',
+            f'TEXT {x + 8},{246 + detail_shift},"1",0,1,1,"{values["contribution_label"]}"',
+            f'TEXT {contribution_x},{(264 + detail_shift) if is_post else 244},"4",0,1,1,"{contribution_text}"',
             *([] if is_post else [f'TEXT {x + 8},276,"1",0,1,1,"{_safe(payload.get("pieza_color"), 46)}"']),
         ))
         if values["shows_units"]:
-            commands.extend((
-                f'TEXT {x + 8},{(300 + legacy_shift) if is_post else 300},"2",0,1,1,"{values["quantity_label"]}: {_safe(values["quantity"], 10)} UN"',
-                f'TEXT {x + 8},{(326 + legacy_shift) if is_post else 326},"1",0,1,1,"{_safe(order_context, 46)}"',
-            ))
-        else:
-            commands.extend((
-                f'TEXT {x + 8},{(300 + legacy_shift) if is_post else 300},"2",0,1,1,"AVANCE EN KG · SIN CONTEO"',
-                f'TEXT {x + 8},{(326 + legacy_shift) if is_post else 326},"1",0,1,1,"{_safe(order_context, 46)}"',
-            ))
-        if not is_post:
-            commands.append(
-                f'TEXT {x + 8},375,"1",0,1,1,"SIN QR · CONSERVAR PREETIQUETA"'
-            )
+            commands.append(f'TEXT {x + 8},{300 + detail_shift},"2",0,1,1,"{values["quantity_label"]}: {_safe(values["quantity"], 10)} UN"')
+        commands.append(f'TEXT {x + 8},{326 + detail_shift},"1",0,1,1,"{_safe(order_context, 46)}"')
+        commands.extend(self._status_tspl(x, values["title"]))
         return "\n".join(commands)
 
     @staticmethod
@@ -888,20 +892,13 @@ class ScmPrelabelService:
         parts.extend([
             f'<line x1="{x + 8}" y1="{geometry["bar_y"]}" '
             f'x2="{x + 392}" y2="{geometry["bar_y"]}" stroke="#111" stroke-width="2"/>',
-            text(geometry["bar_y"] + 25, values["title"], 20, 900),
-            text(geometry["bar_y"] + 48, values["contribution_label"], 13, 700),
-            text(geometry["bar_y"] + 87, contribution_text, 32, 900, "end", x + 392),
+            text(geometry["contribution_label_y"] + 12, values["contribution_label"], 13, 700),
+            text(geometry["contribution_y"] + 30, contribution_text, 32, 900, "end", x + 392),
         ])
         if values["shows_units"]:
-            parts.extend((
-                text(geometry["bar_y"] + 106, f'{values["quantity_label"]}: {values["quantity"]} UN', 17, 800),
-                text(geometry["bar_y"] + 130, order_context, 12, 600),
-            ))
-        else:
-            parts.extend((
-                text(geometry["bar_y"] + 106, 'AVANCE EN KG - SIN CONTEO', 18, 800),
-                text(geometry["bar_y"] + 130, order_context, 12, 600),
-            ))
+            parts.append(text(geometry["units_y"] + 16, f'{values["quantity_label"]}: {values["quantity"]} UN', 17, 800))
+        parts.append(text(geometry["order_y"] + 11, order_context, 12, 600))
+        parts.append(self._status_svg(x, values["title"]))
         return "".join(parts)
 
     def _svg_weight_column(self, x, item, printed_at):
@@ -964,26 +961,18 @@ class ScmPrelabelService:
                 13,
                 700,
             ))
+        detail_shift = min(legacy_shift, 20)
         parts.extend([
             f'<line x1="{x + 8}" y1="{207 + legacy_shift}" x2="{x + 392}" y2="{207 + legacy_shift}" '
             'stroke="#111" stroke-width="2"/>',
-            text(232 + legacy_shift, values["title"], 20, 900),
-            text(254 + legacy_shift, values["contribution_label"], 13, 700),
-            text((294 + legacy_shift) if is_post else 270, contribution_text, 32, 900, "end", x + 392),
+            text(254 + detail_shift, values["contribution_label"], 13, 700),
+            text((294 + detail_shift) if is_post else 270, contribution_text, 32, 900, "end", x + 392),
             *([] if is_post else [text(289, _safe(payload.get("pieza_color"), 46), 13, 600)]),
         ])
         if values["shows_units"]:
-            parts.extend((
-                text((313 + legacy_shift) if is_post else 313, f'{values["quantity_label"]}: {values["quantity"]} UN', 17, 800),
-                text((337 + legacy_shift) if is_post else 337, order_context, 12, 600),
-            ))
-        else:
-            parts.extend((
-                text((313 + legacy_shift) if is_post else 313, 'AVANCE EN KG · SIN CONTEO', 18, 800),
-                text((337 + legacy_shift) if is_post else 337, order_context, 12, 600),
-            ))
-        if not is_post:
-            parts.append(text(386, 'SIN QR · CONSERVAR PREETIQUETA', 12, 800))
+            parts.append(text(313 + detail_shift, f'{values["quantity_label"]}: {values["quantity"]} UN', 17, 800))
+        parts.append(text(337 + detail_shift, order_context, 12, 600))
+        parts.append(self._status_svg(x, values["title"]))
         return "".join(parts)
 
     def _sheets(self, labels):

@@ -936,7 +936,7 @@ describe('ScmWeighing', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Código de barras o QR de manga'));
     expect(screen.queryByLabelText('Conteo acumulado de unidades')).toBeNull();
     expect(screen.getByRole('button', { name: 'Pesar manga (F2)' }).disabled).toBe(true);
-    expect(screen.getByText('Pesaje registrado · escanee el siguiente QR')).toBeTruthy();
+    expect(screen.getByText('Pesaje registrado · escanee la siguiente etiqueta')).toBeTruthy();
     expect(screen.queryByText('-0.000 kg')).toBeNull();
 
     rerender(

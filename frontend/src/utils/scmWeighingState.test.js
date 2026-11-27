@@ -69,7 +69,7 @@ describe('estado visible y habilitación usan las mismas reglas', () => {
   it('K8 bloquea una intención ya consumida aunque la manga siga abierta', () => {
     const result = getWeighingState({ ...input, scanConsumed: true, net: 12 });
     expect(result.ready).toBe(false);
-    expect(result.title).toBe('Pesaje registrado · escanee el siguiente QR');
+    expect(result.title).toBe('Pesaje registrado · escanee la siguiente etiqueta');
     expect(result.recovery).toContain('Retire la manga');
   });
 });

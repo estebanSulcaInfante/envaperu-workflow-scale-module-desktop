@@ -18,7 +18,7 @@ function legacyBlocker(context) {
     return state('blocked', 'Manga cerrada', 'Escanee otra manga. Si el cierre fue incorrecto, solicite revisión en Central.');
   }
   if (manga.estado === 'CONTINUIDAD_PENDIENTE') {
-    return state('blocked', 'Continuidad pendiente de vinculación', 'Solicite a Central revisar la continuidad. Conserve el mismo QR.');
+    return state('blocked', 'Continuidad pendiente de vinculación', 'Solicite a Central revisar la continuidad. Conserve la misma preetiqueta.');
   }
   if (['PLANIFICADO', 'PROGRAMADO'].includes(manga.trabajo_color?.estado)) {
     return state('blocked', 'Trabajo de la OT sin iniciar', 'Solicite a Central iniciar el Trabajo de la OT y vuelva a escanear.');
@@ -39,13 +39,13 @@ export function getWeighingState({ context, busy, result, centralAvailable, list
   if (result) return state('success', 'Cierre registrado · manga cerrada', 'Revise el resultado de impresión y escanee la siguiente manga.');
   if (scanConsumed) return state(
     'success',
-    'Pesaje registrado · escanee el siguiente QR',
-    'Retire la manga de la balanza y escanee el QR del siguiente pesaje, aunque continúe con la misma manga.',
+    'Pesaje registrado · escanee la siguiente etiqueta',
+    'Retire la manga de la balanza y escanee la etiqueta del siguiente pesaje, aunque continúe con la misma manga.',
   );
   if (!centralAvailable) return state('blocked', 'Piloto SCM bloqueado: central sin conexión', 'Restablezca la conexión con Central y vuelva a escanear. No se puede registrar offline.');
   if (!context) return error
     ? state('error', 'Etiqueta no disponible', 'Revise el rechazo indicado y escanee una preetiqueta válida. No hay una manga seleccionada.')
-    : state('waiting', 'Escanee el QR de PREPESAJE', 'El escaneo consulta la manga; no registra un pesaje.');
+    : state('waiting', 'Escanee las barras o el QR de la preetiqueta', 'El escaneo consulta la manga; no registra un pesaje.');
   const action = controlOnly ? 'registrar_avance_kg' : 'completar_final';
   const allowed = controlOnly ? context.can_register_weight_control : context.can_weigh;
   if (!allowed) {

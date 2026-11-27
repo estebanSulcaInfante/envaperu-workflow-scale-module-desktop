@@ -5,8 +5,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Python = (Resolve-Path -LiteralPath $Python).Path
-& $Python -c 'import win32print, serial, waitress'
-if ($LASTEXITCODE -ne 0) { throw 'Faltan dependencias de la estacion para Windows (pywin32, pyserial o waitress).' }
+& $Python -c 'import win32print, serial, waitress, resvg_py, PIL'
+if ($LASTEXITCODE -ne 0) { throw 'Faltan dependencias de la estación. Instale backend/requirements.txt antes de construir el paquete.' }
 $module = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $output = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 $work = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('mesa-build-' + [guid]::NewGuid()))).FullName

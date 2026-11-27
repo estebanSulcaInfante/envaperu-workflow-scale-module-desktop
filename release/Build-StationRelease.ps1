@@ -60,6 +60,7 @@ try {
     Copy-ReleaseTree (Join-Path $moduleRoot 'backend\contracts') (Join-Path $stagingRoot 'backend\contracts')
     @(
         'requirements-runtime.lock',
+        'plant_label_graphics.py',
         'station_control.py',
         'station_history.py',
         'station_main.py',

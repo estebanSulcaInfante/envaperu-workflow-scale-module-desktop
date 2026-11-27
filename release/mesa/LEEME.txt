@@ -1,6 +1,10 @@
 ENVAPERU | Mesa de pesaje de retornos e inventario
 Windows x64 · Estación 2
 
+Las etiquetas usan Arial Narrow Bold. Antes de actualizar, compruebe que la
+fuente esté instalada para todos los usuarios de Windows. Para usar una copia
+instalada en otra ruta, configure SCM_ARIAL_NARROW_BOLD para el usuario de la mesa.
+
 1. Extraiga el ZIP completo en la PC de la mesa y abra «Instalar Mesa.cmd».
    Se crean tres accesos en el escritorio. «Estación 2 - Inventario y retornos»
    abre el SCM con la cuenta del equipo. Sistemas aprovisiona esa cuenta

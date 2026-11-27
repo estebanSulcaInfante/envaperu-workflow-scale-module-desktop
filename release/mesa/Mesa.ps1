@@ -47,6 +47,10 @@ function Set-Conexion {
 }
 
 if ($Accion -eq 'Instalar') {
+    $fontPath = if ($env:SCM_ARIAL_NARROW_BOLD) { $env:SCM_ARIAL_NARROW_BOLD } else { Join-Path $env:WINDIR 'Fonts\ARIALNB.TTF' }
+    if (-not (Test-Path -LiteralPath $fontPath -PathType Leaf)) {
+        throw 'Instale Arial Narrow Bold para todos los usuarios de la mesa antes de actualizar las etiquetas.'
+    }
     $manifestPath = Join-Path $PSScriptRoot 'paquete.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     $files = @($exeName, 'Mesa.ps1', 'LEEME.txt')

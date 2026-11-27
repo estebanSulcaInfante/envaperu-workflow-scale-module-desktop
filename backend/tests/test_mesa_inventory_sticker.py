@@ -1,9 +1,12 @@
-import re
+import base64
+from io import BytesIO
 from xml.etree import ElementTree as ET
 
 import pytest
+from PIL import Image, ImageChops, ImageDraw
 
 from mesa_inventory_sticker import _code128_b_bars, render_sticker
+from plant_label_graphics import svg_preview
 
 
 UNIT = {
@@ -28,6 +31,33 @@ def barcode_bars(tspl, origin):
 def text_nodes(svg):
     root = ET.fromstring(svg)
     return [node for node in root.iter("{http://www.w3.org/2000/svg}text")]
+
+
+def first_cell_svg(full_svg):
+    root = ET.fromstring(full_svg)
+    group = root.find("{http://www.w3.org/2000/svg}g")
+    cell = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width="400", height="400", viewBox="0 0 400 400")
+    ET.SubElement(cell, "rect", x="0", y="0", width="400", height="400", fill="white")
+    cell.extend(list(group))
+    return ET.tostring(cell, encoding="unicode")
+
+
+def preview_pixels(cell_svg):
+    preview = ET.fromstring(svg_preview(cell_svg))
+    encoded = preview.find("{http://www.w3.org/2000/svg}image").attrib["href"].split(",", 1)[1]
+    with Image.open(BytesIO(base64.b64decode(encoded))) as image:
+        return image.convert("1")
+
+
+def emitted_pixels(tspl, origin):
+    image = Image.new("1", (400, 400), 1)
+    draw = ImageDraw.Draw(image)
+    for line in tspl.splitlines():
+        if not line.startswith("BAR "):
+            continue
+        x, y, width, height = map(int, line[4:].split(","))
+        draw.rectangle((x - origin, y, x - origin + width - 1, y + height - 1), fill=0)
+    return image.convert("L")
 
 
 @pytest.mark.parametrize(
@@ -84,6 +114,43 @@ def test_identity_preview_keeps_the_complete_400_dot_cell():
     frame = [node for node in svg.iter("{http://www.w3.org/2000/svg}rect") if node.attrib.get("data-role") == "frame"]
     assert min(int(node.attrib["x"]) for node in frame) == 1
     assert max(int(node.attrib["x"]) + int(node.attrib["width"]) - 1 for node in frame) == 398
+
+
+@pytest.mark.parametrize(
+    "kind, unit, origin",
+    [
+        ("identidad", {**UNIT, "codigo": "INV-PIXEL"}, 24),
+        ("pesaje", {**UNIT, "neto": "18.495"}, 24),
+        ("retorno", {**UNIT, "codigo": "OF000129-OT563-M004", "neto": "4.805"}, 24),
+        ("repesaje", {**UNIT, "codigo": "OF000129-OT563-M004", "neto": "8.005"}, 24),
+    ],
+)
+def test_emitted_tspl_pixels_match_the_preview_source(kind, unit, origin):
+    svg = render_sticker(unit, kind, "50x50", "svg")
+    tspl = render_sticker(unit, kind, "50x50", "tspl")
+    expected = preview_pixels(first_cell_svg(svg))
+    actual = emitted_pixels(tspl, origin)
+    assert ImageChops.difference(expected, actual).getbbox() is None
+
+
+def test_emitted_long_rows_leave_three_dots_around_the_39_dot_net_value():
+    unit = {
+        **UNIT,
+        "codigo": "OF000129-OT123456-M004",
+        "pieza": "A" * 27,
+        "color": "B" * 54,
+        "zona": "C" * 54,
+        "neto": "2.125",
+    }
+    svg = render_sticker(unit, "retorno", "50x50", "svg")
+    emitted = emitted_pixels(render_sticker(unit, "retorno", "50x50", "tspl"), 24)
+    root = ET.fromstring(first_cell_svg(svg))
+    separators = sorted({int(node.attrib["y"]) for node in root.iter("{http://www.w3.org/2000/svg}rect") if node.attrib.get("data-role") == "separator"})
+    top, bottom = separators[-2:]
+    ink = ImageChops.invert(emitted.crop((120, top + 2, 390, bottom))).getbbox()
+    assert ink is not None
+    assert ink[1] >= 3
+    assert bottom - (top + 2) - ink[3] >= 3
 
 
 @pytest.mark.parametrize("value, expected", [(2.124, "2.12 kg"), (2.125, "2.13 kg"), (2.126, "2.13 kg")])

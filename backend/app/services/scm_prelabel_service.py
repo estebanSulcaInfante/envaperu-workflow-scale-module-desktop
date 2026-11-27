@@ -23,6 +23,35 @@ from app.services.central_api_client import CentralApiClient
 from app.services.printer_service import get_printer_service
 
 
+# Code 128-B is intentionally local: the integrated renderer must not import
+# gallery/sample code from .codex-tmp or another worktree.
+_CODE128_B_PATTERNS = [
+    '212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112',
+]
+
+
+def _code128_b_bars(value, origin=0, y=272, height=64):
+    data = [ord(char) - 32 for char in str(value)]
+    if any(code < 0 or code > 95 for code in data):
+        raise ValueError("Code 128-B no soporta el código de manga")
+    checksum = (104 + sum(code * (index + 1) for index, code in enumerate(data))) % 103
+    symbols = [_CODE128_B_PATTERNS[index] for index in [104, *data, checksum, 106]]
+    width = sum(sum(int(digit) for digit in symbol) for symbol in symbols)
+    module = next((candidate for candidate in (2, 1) if width * candidate + 2 * (10 * candidate + 3) <= 400), None)
+    if module is None:
+        raise ValueError("El código de manga excede el ancho imprimible de 50 × 50 mm")
+    total = width * module
+    cursor = origin + (400 - total) // 2
+    bars = []
+    for symbol in symbols:
+        for index, digit in enumerate(symbol):
+            span = int(digit) * module
+            if index % 2 == 0:
+                bars.append((cursor, y, span, height))
+            cursor += span
+    return bars
+
+
 def _safe(value, limit=32):
     return str(value or "").replace('"', "'")[:limit]
 
@@ -657,8 +686,214 @@ class ScmPrelabelService:
             raise ValueError("Campo de preetiqueta excede la columna: " + label)
         return text
 
+    @classmethod
+    def _e1_layout_kind(cls, payload):
+        """Return the explicit E1 role without changing historical templates."""
+        template = payload.get("template") or {}
+        version = template.get("version")
+        if template.get("layout") == "E1_ARIAL_NARROW_BOLD":
+            return cls._document_type(payload)
+        if template.get("barcode_contract") == "MANGA_CODE128":
+            return cls._document_type(payload)
+        return {
+            "PREPESAJE_TSPL_6": "PREPESAJE",
+            "CONTROL_PESO_TSPL_3": "CONTROL_PESO",
+            "POSTPESAJE_TSPL_6": "POSTPESAJE",
+        }.get(version)
+
+    @staticmethod
+    def _e1_graphics():
+        # Lazy import keeps legacy rendering independent from the optional
+        # rasterizer and lets callers provide the approved font at print time.
+        import plant_label_graphics
+
+        return plant_label_graphics
+
+    @staticmethod
+    def _e1_text(x, y, value, size=14, *, anchor="start"):
+        return (
+            f'<text x="{x}" y="{y}" font-family="Arial" '
+            f'font-stretch="condensed" font-size="{size}px" '
+            f'font-weight="700" text-anchor="{anchor}" fill="#111">'
+            f'{escape(str(value if value is not None else ""), quote=True)}</text>'
+        )
+
+    @staticmethod
+    def _e1_line(x1, y1, x2, y2, width=2):
+        return f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#111" stroke-width="{width}" />'
+
+    @staticmethod
+    def _e1_kg(value):
+        if value is None:
+            return ""
+        return ScmPrelabelService._display_kg(value).replace(".", ",")
+
+    @staticmethod
+    def _e1_is_kg(payload):
+        for key in ("unidad_medida", "unidad", "uom", "uom_name", "articulo_unidad", "unidad_articulo"):
+            value = str(payload.get(key) or "").strip().upper()
+            if value in {"KG", "KGS", "KILOGRAMO", "KILOGRAMOS"}:
+                return True
+        return False
+
+    @staticmethod
+    def _e1_operational_context(payload):
+        """Use the effective OT snapshot for machine and shift when present."""
+        effective = payload.get("closing_ot") or payload.get("current_ot") or {}
+        if not isinstance(effective, dict):
+            effective = {}
+        machine = effective.get("maquina_nombre_snapshot")
+        if not machine:
+            machine_value = effective.get("maquina")
+            machine = machine_value.get("nombre") if isinstance(machine_value, dict) else machine_value
+        return {
+            "maquina": machine or payload.get("maquina") or "",
+            "turno": effective.get("turno") or effective.get("turno_nombre") or payload.get("turno") or "",
+        }
+
+    @classmethod
+    def _e1_prelabel_svg(cls, payload, printed_at):
+        code = str(payload.get("codigo_manga") or "").strip()
+        if not code:
+            raise ScmLabelFormatError("La preetiqueta requiere codigo_manga")
+        of_value = str(payload.get("of_ot") or "").split(" - ", 1)[0].strip()
+        if not of_value:
+            match = re.search(r"(OF[-]?\d+)", code, re.IGNORECASE)
+            of_value = match.group(1) if match else code
+        if re.fullmatch(r"OF\d+", of_value, re.IGNORECASE):
+            of_value = f"OF-{of_value[2:]}"
+        correlativo = payload.get("correlativo")
+        if correlativo is None:
+            correlativo, _ = cls._manga_number(payload)
+        kg = payload.get("kg_teoricos")
+        if kg is None:
+            kg = payload.get("kg_estimados")
+        kg_text = "" if kg is None else str(kg)
+        if kg_text and not kg_text.lower().endswith("kg"):
+            kg_text += " kg"
+        context = cls._e1_operational_context(payload)
+        rows = [
+            ("MÁQUINA", context["maquina"]),
+            ("TIPO MANGA", payload.get("tipo_manga")),
+            ("TURNO", context["turno"]),
+            ("F. OT ORIG.", payload.get("fecha_ot_origen") or payload.get("fecha_ot")),
+            ("OPE", payload.get("operador") or payload.get("maquinista")),
+            ("IMP", printed_at),
+            ("KG TEÓRICOS", kg_text),
+        ]
+        if payload.get("op"):
+            rows.insert(0, ("OP", payload["op"]))
+        parts = [
+            '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">',
+            '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
+            cls._e1_line(7, 99, 393, 99), cls._e1_line(7, 245, 393, 245),
+            cls._e1_line(260, 99, 260, 245),
+            cls._e1_text(200, 42, of_value, 38, anchor="middle"),
+            cls._e1_text(16, 71, f"PZA: {payload.get('pieza') or payload.get('pieza_color') or ''}"),
+            cls._e1_text(16, 92, f"COLOR: {payload.get('color') or ''}"),
+        ]
+        y = 119 if not payload.get("op") else 114
+        step = 17 if payload.get("op") else 19
+        for label, value in rows:
+            parts.append(cls._e1_text(16, y, f"{label}: {'' if value is None else value}", 14))
+            y += step
+        number = str(correlativo)
+        parts.append(cls._e1_text(326, 184, number, 74, anchor="middle"))
+        for left, top, width, height in _code128_b_bars(code):
+            parts.append(f'<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="#111" data-role="barcode" />')
+        parts.append(cls._e1_text(200, 362, code, 15, anchor="middle"))
+        parts.append("</svg>")
+        return "".join(parts)
+
+    @classmethod
+    def _e1_header(cls, payload):
+        code = str(payload.get("codigo_manga") or "")
+        context = cls._e1_operational_context(payload)
+        number = payload.get("correlativo")
+        if number is None:
+            number, _ = cls._manga_number(payload)
+        return [
+            '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
+            cls._e1_line(7, 82, 393, 82), cls._e1_line(134, 8, 134, 82), cls._e1_line(282, 8, 282, 82),
+            cls._e1_line(7, 113, 393, 113), cls._e1_text(70, 25, "MÁQUINA", 14, anchor="middle"),
+            cls._e1_text(208, 25, "FECHA Y TURNO", 14, anchor="middle"), cls._e1_text(337, 25, "MANGA", 14, anchor="middle"),
+            cls._e1_text(70, 65, context["maquina"], 22, anchor="middle"),
+            cls._e1_text(208, 48, payload.get("fecha_ot"), 14, anchor="middle"),
+            cls._e1_text(208, 70, context["turno"], 17, anchor="middle"),
+            cls._e1_text(337, 66, number, 28, anchor="middle"),
+            cls._e1_text(16, 104, "ID DE MANGA", 14), cls._e1_text(122, 104, code, 17),
+        ]
+
+    @classmethod
+    def _e1_footer(cls, title):
+        return ['<rect x="8" y="365" width="384" height="29" fill="#111" data-role="footer" />', cls._e1_text(200, 387, title, 20, anchor="middle").replace('fill="#111"', 'fill="white"')]
+
+    @classmethod
+    def _e1_weight_svg(cls, payload, kind, printed_at):
+        values = cls._weight_values(payload)
+        is_control = kind == "CONTROL_PESO"
+        identity = cls._structured_post_fields(payload) if not is_control and payload.get("identidad_producto") else None
+        piece = (identity or {}).get("PZ") or payload.get("pieza") or cls._piece_name(payload) or ""
+        color = (identity or {}).get("COLOR") or payload.get("color") or ""
+        variant = (identity or {}).get("VAR")
+        if not variant and payload.get("historical_description"):
+            piece = payload["historical_description"]
+        net_rule = 247 if variant else 234
+        net_label_y = 227 if variant else 214
+        net_value_y = 237 if variant else 224
+        details = (266, 288, 311) if variant else (257, 285, 313)
+        net_label = "PESO NETO REAL" if is_control else "PESO NETO"
+        contribution_label = "Aporte desde el control anterior" if is_control else "Aporte del último tramo"
+        contribution = values["contribution"]
+        contribution_text = "-" if contribution in (None, "") else f"+{cls._e1_kg(contribution)} kg"
+        order_label, order_value = cls._order_row(payload)
+        order = f"OT CIERRE: {payload['ot_cierre']}" if payload.get("ot_cierre") else f"{order_label}: {order_value}"
+        parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">']
+        parts.extend(cls._e1_header(payload))
+        parts.extend([cls._e1_line(7, 180 if not variant else 193, 393, 180 if not variant else 193),
+                      cls._e1_line(7, net_rule, 393, net_rule), cls._e1_line(7, 322, 393, 322),
+                      cls._e1_text(16, 127, "PIEZA", 14), cls._e1_text(16, 145 if variant else 153, piece, 22),
+                      cls._e1_text(16, 165 if variant else 174, "COLOR", 14), cls._e1_text(83, 165 if variant else 174, color, 20, anchor="start"),
+                      cls._e1_text(16, net_label_y, net_label, 17), cls._e1_text(384, net_value_y, f"{cls._e1_kg(values['net'])} kg", 34, anchor="end"),
+                      cls._e1_text(16, details[0], contribution_label, 14), cls._e1_text(384, details[0], contribution_text, 14, anchor="end")])
+        if not is_control and values["fabricated_theoretical"] is not None:
+            parts.append(cls._e1_text(16, details[1], "Peso fabricado teórico", 14))
+            parts.append(cls._e1_text(384, details[1], f"{cls._e1_kg(values['fabricated_theoretical'])} kg", 14, anchor="end"))
+        if variant:
+            parts.extend([cls._e1_text(16, 184, "VARIANTE", 14), cls._e1_text(83, 184, variant, 14)])
+        show_units = (not is_control and values["quantity"] is not None and not cls._e1_is_kg(payload))
+        if show_units:
+            parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14), cls._e1_text(384, details[2], f"{values['quantity']} un.", 14, anchor="end")])
+        parts.extend([
+            cls._e1_text(16, 336, order, 10),
+            cls._e1_text(16, 350, f"Maquinista: {payload.get('maquinista') or ''}", 14),
+            cls._e1_text(384, 350, f"Hora: {printed_at or payload.get('hora') or ''}", 14, anchor="end"),
+        ])
+        parts.extend(cls._e1_footer("MANGA ABIERTA" if is_control else "MANGA CERRADA"))
+        parts.append("</svg>")
+        return "".join(parts)
+
+    @classmethod
+    def _e1_svg(cls, payload, kind, printed_at):
+        if kind == "PREPESAJE":
+            return cls._e1_prelabel_svg(payload, printed_at)
+        return cls._e1_weight_svg(payload, kind, printed_at)
+
+    def _e1_tspl_column(self, x, item, printed_at):
+        payload = item["payload"]
+        svg = self._e1_svg(payload, self._e1_layout_kind(payload), printed_at)
+        return self._e1_graphics().svg_commands(svg, x)
+
+    def _e1_preview_column(self, x, item, printed_at):
+        payload = item["payload"]
+        svg = self._e1_svg(payload, self._e1_layout_kind(payload), printed_at)
+        preview = self._e1_graphics().svg_preview(svg)
+        return f'<g transform="translate({x},0)">{preview}</g>'
+
     def _column(self, x, item, printed_at):
         payload = item["payload"]
+        if self._e1_layout_kind(payload):
+            return self._e1_tspl_column(x, item, printed_at)
         if not self._requires_qr(payload):
             return self._weight_column(x, item, printed_at)
         if self._uses_compact_layout(payload):
@@ -760,6 +995,8 @@ class ScmPrelabelService:
 
     def _svg_column(self, x, item, printed_at):
         payload = item["payload"]
+        if self._e1_layout_kind(payload):
+            return self._e1_preview_column(x, item, printed_at)
         if not self._requires_qr(payload):
             return self._svg_weight_column(x, item, printed_at)
         if self._uses_compact_layout(payload):

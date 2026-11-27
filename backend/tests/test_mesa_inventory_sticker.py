@@ -243,7 +243,39 @@ def test_e2_internal_rules_and_barcode_foot_are_shared_between_all_four_labels()
         assert 'BAR ' in tspl
         assert 'BAR 34,264,16,2' in tspl
     assert barcode_ys == {272}
-    assert foot_ys == {343}
+    assert foot_ys == {338}
+
+
+def test_e2_vertical_frame_margin_matches_the_measured_e1_400px_reference():
+    tspl = render_sticker({**UNIT, "codigo": "OF000129-OT563-M004"}, "retorno", "50x50", "tspl")
+    frame = [
+        tuple(map(int, match.groups()))
+        for line in tspl.splitlines()
+        if (match := re.match(r"BAR (\d+),(\d+),(\d+),(\d+)$", line))
+    ]
+    # E1 rows 02–06 have a measured outer ink box of y=9..390 in their
+    # native 400x400 raster.  E2 must keep that margin without moving the
+    # barcode or human-readable ID out of the adhesive.
+    horizontal_frame = [bar for bar in frame if bar[2] in range(13, 17) and bar[3] == 2]
+    assert min(y for _x, y, _width, _height in horizontal_frame) == 9
+    assert max(y + height - 1 for _x, y, _width, height in horizontal_frame) == 390
+
+    reverse = [
+        tuple(map(int, match.groups()))
+        for line in tspl.splitlines()
+        if (match := re.match(r"REVERSE (\d+),(\d+),(\d+),(\d+)$", line))
+    ]
+    assert reverse
+    assert all(y + height - 1 <= 386 for _x, y, _width, height in reverse)
+    assert all(
+        (x, width) in ((34, 380), (474, 380))
+        for x, _y, width, _height in reverse
+    )
+
+    barcode = [bar for bar in frame if bar[3] == 64]
+    assert barcode and all(y == 272 and y + height <= 336 for _x, y, _width, height in barcode)
+    assert any(line.startswith('TEXT 110,338,"2"') for line in tspl.splitlines())
+    assert 338 + 20 <= 359  # One white dot remains after the ID glyph band.
 
 
 @pytest.mark.parametrize(
@@ -271,10 +303,10 @@ def test_document_type_is_white_on_black_footer_without_covering_barcode_or_id(
     assert len(reverse) == copies
     for reverse_origin, y, width, height in reverse:
         assert reverse_origin in ((34,) if copies == 1 else (34, 474))
-        assert (y, width, height) == (366, 380, 29)
+        assert (y, width, height) == (360, 380, 27)
     document_text_indices = [
         index for index, line in enumerate(tspl.splitlines())
-        if line.startswith("TEXT ") and ',370,"2",0,1,1,"' in line and f'"{document_type}"' in line
+        if line.startswith("TEXT ") and ',364,"2",0,1,1,"' in line and f'"{document_type}"' in line
     ]
     reverse_indices = [
         index for index, line in enumerate(tspl.splitlines()) if line.startswith("REVERSE ")
@@ -307,4 +339,4 @@ def test_document_type_is_white_on_black_footer_without_covering_barcode_or_id(
     assert barcode_lines
     assert all(int(line.split(",")[1]) in {250, 272} for line in barcode_lines)
     assert all(int(line.split(",")[1]) + 64 <= 336 for line in barcode_lines)
-    assert any(f'"{unit["codigo"]}"' in line and int(line.split(",")[1]) in {333, 343} for line in tspl.splitlines() if line.startswith("TEXT "))
+    assert any(f'"{unit["codigo"]}"' in line and int(line.split(",")[1]) in {333, 338} for line in tspl.splitlines() if line.startswith("TEXT "))

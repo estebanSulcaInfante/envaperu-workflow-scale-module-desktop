@@ -16,9 +16,9 @@ LABEL_WIDTH_DOTS = 400
 LABEL_HEIGHT_DOTS = 400
 LABEL_ORIGINS = (24, 464)
 FRAME_LEFT = 1
-FRAME_TOP = 2
+FRAME_TOP = 9
 FRAME_RIGHT = 398
-FRAME_BOTTOM = 398
+FRAME_BOTTOM = 390
 FRAME_DASH_DOTS = 16
 FRAME_GAP_DOTS = 8
 FRAME_STROKE_DOTS = 2
@@ -28,10 +28,10 @@ BODY_START_Y = 64
 BARCODE_Y = 272
 BARCODE_HEIGHT = 64
 BARCODE_BODY_RULE_Y = 264
-BARCODE_FOOT_Y = 343
-DOCUMENT_FOOTER_Y = 366
-DOCUMENT_FOOTER_HEIGHT = 29
-DOCUMENT_FOOTER_TEXT_Y = 370
+BARCODE_FOOT_Y = 338
+DOCUMENT_FOOTER_Y = 360
+DOCUMENT_FOOTER_HEIGHT = 27
+DOCUMENT_FOOTER_TEXT_Y = 364
 
 # Code 128-B patterns, shared with the 25/11 gallery sample.
 _CODE128_B_PATTERNS = [
@@ -80,7 +80,11 @@ def _frame_segments(origin):
         dash = min(FRAME_DASH_DOTS, right - left - offset)
         segments.extend(((left + offset, top, dash, FRAME_STROKE_DOTS),
                          (left + offset, bottom - FRAME_STROKE_DOTS + 1, dash, FRAME_STROKE_DOTS)))
-    for offset in range(0, bottom - top, step):
+    # The measured E1 vertical inset shortens this span by 15 dots. Keep the
+    # established 17 dashes per side while distributing them over the shorter
+    # interval; the final dash is clipped to the interior edge.
+    vertical_step = 23 if bottom - top < 384 else step
+    for offset in range(0, bottom - top, vertical_step):
         dash = min(FRAME_DASH_DOTS, bottom - top - offset)
         segments.extend(((left, top + offset, FRAME_STROKE_DOTS, dash),
                          (right - FRAME_STROKE_DOTS + 1, top + offset, FRAME_STROKE_DOTS, dash)))

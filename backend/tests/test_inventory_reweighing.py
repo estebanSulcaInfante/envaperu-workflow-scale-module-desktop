@@ -287,8 +287,8 @@ def test_reweigh_sticker_has_code128_and_generic_code_route_cannot_forge_it(clie
     tspl = render_sticker(unit, "repesaje", "50x50", "tspl")
     assert 'BAR 102,272,2,64' in tspl
     assert 'TEXT 72,16,"3"' in tspl
-    assert 'TEXT 92,370,"2"' in tspl
-    assert 'REVERSE 34,366,380,29' in tspl
+    assert 'TEXT 92,364,"2"' in tspl
+    assert 'REVERSE 34,360,380,27' in tspl
     assert '"OF000129-OT563-M004"' in tspl
     generic = client.post(
         "/api/mesa/inventario/etiquetas/OF000129-OT563-M004/repesaje/print",

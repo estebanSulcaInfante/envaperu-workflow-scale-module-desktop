@@ -46,7 +46,10 @@ def test_three_bags_are_weighed_out_of_order_without_duplicate_credit(tmp_path):
         assert measured.status_code in (200, 201), measured.json
         expected[code] = f"{3.75 + i:.3f}"
         assert measured.json["neto"] == expected[code]
-        assert expected[code] in pc.get(f"{endpoint}/etiquetas/{code}/pesaje.tspl").text
+        preview = pc.get(f"{endpoint}/etiquetas/{code}/pesaje.svg")
+        spool = pc.get(f"{endpoint}/etiquetas/{code}/pesaje.tspl")
+        assert f"{float(expected[code]):.2f} kg" in preview.text
+        assert b"TEXT " not in spool.data and b"BAR " in spool.data
     assert pc.get(endpoint + "/estado").json["movimientos"] == baseline
 
     def confirm(i):

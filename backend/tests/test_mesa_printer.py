@@ -175,7 +175,10 @@ def test_return_label_routes_use_code128_and_allow_missing_qr(tmp_path):
 
     assert preview.status_code == 200
     assert tspl.status_code == 200
-    assert b'"RET-CENTRAL"' in tspl.data
+    assert tspl.data.startswith(b"SIZE 109 mm, 50 mm\r\n")
+    assert b"BAR " in tspl.data
+    assert b"TEXT " not in tspl.data
+    assert b"REVERSE " not in tspl.data
     assert b"QRCODE" not in tspl.data
     assert printed.status_code == 202
 
@@ -205,7 +208,10 @@ def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
 
     assert preview.status_code == 200
     assert tspl.status_code == 200
-    assert code.encode() in tspl.data
+    assert tspl.data.startswith(b"SIZE 109 mm, 50 mm\r\n")
+    assert b"BAR " in tspl.data
+    assert b"TEXT " not in tspl.data
+    assert b"REVERSE " not in tspl.data
     assert b"QRCODE" not in tspl.data
 
 

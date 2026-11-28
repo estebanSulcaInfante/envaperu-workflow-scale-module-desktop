@@ -381,6 +381,86 @@ def test_e1_activation_reports_missing_arial_faces(monkeypatch, tmp_path):
         graphics.check_station_font()
 
 
+@pytest.mark.parametrize(
+    "version,document_type,extra",
+    [
+        ("PREPESAJE_TSPL_6", "PREPESAJE", {"correlativo": "004"}),
+        (
+            "CONTROL_PESO_TSPL_3",
+            "CONTROL_PESO",
+            {"peso_neto_real_kg": "4.900", "aporte_desde_control_anterior_kg": "1.200"},
+        ),
+        (
+            "POSTPESAJE_TSPL_6",
+            "POSTPESAJE",
+            {"peso_neto_real_kg": "6.100", "aporte_desde_control_anterior_kg": "1.200"},
+        ),
+        (
+            "POSTPESAJE_TSPL_6",
+            "POSTPESAJE",
+            {
+                "peso_neto_real_kg": "6.100",
+                "identidad_producto": {
+                    "version": 1,
+                    "mode": "CATALOG_SNAPSHOT",
+                    "captured_at": "2026-11-24T12:00:00Z",
+                    "provenance": {"fixture": "outer-box"},
+                    "pieza": {"id": "pz-1", "nombre": "TOLVA MINERO POWER", "version": 1},
+                    "color": {"nombre": "VERDE SÓLIDO", "source": "MANGA_SNAPSHOT"},
+                    "variante": {
+                        "sku": "SKU-1",
+                        "nombre": "REGADERA PLAYA CHICA",
+                        "catalog_version": "1",
+                        "source": "MANGA_SNAPSHOT",
+                    },
+                },
+            },
+        ),
+    ],
+)
+def test_e1_operational_stickers_share_the_mesa_outer_box(
+    version, document_type, extra
+):
+    """The physical E1 frame is 398x363 inside the 864x382 TE200 page."""
+    from PIL import Image, ImageChops, ImageDraw
+
+    payload = _payload(version, document_type=document_type, **extra)
+    tspl = ScmPrelabelService().generate_tspl({"labels": [_label(payload)]})
+    drawing = Image.new("1", (400, 382), 1)
+    pen = ImageDraw.Draw(drawing)
+    for line in tspl.splitlines():
+        if not line.startswith("BAR "):
+            continue
+        x, y, width, height = map(int, line[4:].split(","))
+        if x >= 24 and x < 424:
+            x -= 24
+            pen.rectangle((x, y, x + width - 1, y + height - 1), fill=0)
+    assert tspl.splitlines()[:4] == [
+        "SIZE 864 dot,382 dot",
+        "GAP 45 dot,0 dot",
+        "DIRECTION 1",
+        "REFERENCE 0,0",
+    ]
+    assert ImageChops.invert(drawing.convert("L")).getbbox() == (1, 9, 399, 372)
+
+
+def test_e1_compression_rejects_dynamic_ink_in_declared_gutter():
+    from PIL import Image, ImageDraw
+    from plant_label_graphics import compress_vertical
+
+    drawing = Image.new("1", (400, 400), 1)
+    ImageDraw.Draw(drawing).point((200, 300), fill=0)
+    with pytest.raises(ValueError, match="no se recorta"):
+        compress_vertical(drawing, [(293, 312)])
+
+
+def test_e1_preview_uses_calibrated_physical_viewport():
+    payload = _payload("CONTROL_PESO_TSPL_3", document_type="CONTROL_PESO")
+    svg = ScmPrelabelService().generate_preview_svg({"labels": [_label(payload)]})
+    assert 'viewBox="0 0 864 382"' in svg
+    assert 'width="864px" height="382px"' in svg
+
+
 @pytest.mark.parametrize("correlativo", ["004", "999", "1000"])
 def test_e1_pre_rows_and_correlativo_stay_inside_their_columns(correlativo):
     payload = _payload(

@@ -105,6 +105,9 @@ class ScmPrelabelService:
     # Preview counterpart of built-in TSPL font "2" (12 x 20 dots).
     COMPACT_MANGA_DOTS = 20
     PRINTER_DPI = 203
+    E1_PHYSICAL_WIDTH = 864
+    E1_PHYSICAL_HEIGHT = 382
+    E1_PHYSICAL_GAP = 45
     COMPACT_MANGA_CODE_X = 75
     COMPACT_ROW_START_Y = 40
     COMPACT_LINE_HEIGHT = 17
@@ -704,6 +707,25 @@ class ScmPrelabelService:
             "POSTPESAJE_TSPL_6": "POSTPESAJE",
         }.get(version)
 
+    @classmethod
+    def _e1_vertical_cuts(cls, payload):
+        """Return approved blank gutters for the calibrated E1 roll profile."""
+        kind = cls._e1_layout_kind(payload)
+        if kind == "PREPESAJE":
+            return ((258, 265), (340, 348), (378, 382))
+        if kind == "CONTROL_PESO":
+            return ((281, 300),)
+        if kind == "POSTPESAJE":
+            identity = (
+                cls._structured_post_fields(payload)
+                if payload.get("identidad_producto")
+                else None
+            )
+            if identity and identity.get("VAR"):
+                return ((197, 202), (294, 297), (326, 332), (354, 359))
+            return ((293, 312),)
+        return ()
+
     @staticmethod
     def _e1_graphics():
         # Lazy import keeps legacy rendering independent from the optional
@@ -836,8 +858,8 @@ class ScmPrelabelService:
             rows.insert(0, ("OP", payload["op"]))
         parts = [
             '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">',
-            '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
-            cls._e1_line(7, 99, 393, 99), cls._e1_line(7, 245, 393, 245),
+            '<rect x="2" y="10" width="396" height="380" fill="white" stroke="#111" stroke-width="2" />',
+            cls._e1_line(2, 99, 398, 99), cls._e1_line(2, 245, 398, 245),
             cls._e1_line(260, 99, 260, 245),
             cls._e1_fit_text(200, 47, of_value, 245, 43, anchor="middle", font_role="bold"),
             cls._e1_fit_text(16, 71, f"PZA: {payload.get('pieza') or payload.get('pieza_color') or ''}", 377, 19),
@@ -863,9 +885,9 @@ class ScmPrelabelService:
         context = cls._e1_operational_context(payload)
         number = cls._e1_correlativo(payload, padded=True)
         return [
-            '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
-            cls._e1_line(7, 82, 393, 82), cls._e1_line(134, 8, 134, 82), cls._e1_line(282, 8, 282, 82),
-            cls._e1_line(7, 113, 393, 113), cls._e1_text(70, 25, "MÁQUINA", 14, anchor="middle", font_role="bold"),
+            '<rect x="2" y="10" width="396" height="380" fill="white" stroke="#111" stroke-width="2" />',
+            cls._e1_line(2, 82, 398, 82), cls._e1_line(134, 10, 134, 82), cls._e1_line(282, 10, 282, 82),
+            cls._e1_line(2, 113, 398, 113), cls._e1_text(70, 25, "MÁQUINA", 14, anchor="middle", font_role="bold"),
             cls._e1_text(208, 25, "FECHA Y TURNO", 14, anchor="middle", font_role="bold"), cls._e1_text(337, 25, "MANGA", 14, anchor="middle", font_role="bold"),
             cls._e1_fit_text(70, 65, context["maquina"], 120, 25, anchor="middle", font_role="bold"),
             cls._e1_fit_text(208, 48, payload.get("fecha_ot"), 140, 20, anchor="middle", font_role="bold"),
@@ -877,8 +899,8 @@ class ScmPrelabelService:
     @classmethod
     def _e1_footer(cls, title):
         return [
-            '<rect x="8" y="365" width="384" height="29" fill="#111" data-role="footer" />',
-            cls._e1_text(200, 387, title, 18, anchor="middle", font_role="bold", ink="white"),
+            '<rect x="1" y="361" width="398" height="30" fill="#111" data-role="footer" />',
+            cls._e1_text(200, 382, title, 18, anchor="middle", font_role="bold", ink="white"),
         ]
 
     @staticmethod
@@ -916,8 +938,8 @@ class ScmPrelabelService:
         parts.extend(cls._e1_header(payload))
         product_bottom = 193 if variant else 189
         color_baseline = 168 if variant else 182
-        parts.extend([cls._e1_line(7, product_bottom, 393, product_bottom),
-                      cls._e1_line(7, net_rule, 393, net_rule), cls._e1_line(7, 322, 393, 322),
+        parts.extend([cls._e1_line(2, product_bottom, 398, product_bottom),
+                      cls._e1_line(2, net_rule, 398, net_rule), cls._e1_line(2, 322, 398, 322),
                       cls._e1_text(16, 126 if variant else 127, "PIEZA", 12 if variant else 14, font_role="bold"), cls._e1_fit_text(16, 145 if variant else 153, piece, 377, 21 if variant else 26, font_role="bold"),
                       cls._e1_text(16, color_baseline, "COLOR", 14, font_role="bold"), cls._e1_fit_text(83, color_baseline, color, 301, 20 if variant else 25, font_role="bold"),
                       cls._e1_text(16, net_label_y, net_label, 17, font_role="bold"), cls._e1_fit_text(384, net_value_y, f"{cls._e1_kg(values['net'])} kg", 205, 40, anchor="end", font_role="bold"),
@@ -947,12 +969,29 @@ class ScmPrelabelService:
     def _e1_tspl_column(self, x, item, printed_at):
         payload = item["payload"]
         svg = self._e1_svg(payload, self._e1_layout_kind(payload), printed_at)
-        return self._e1_graphics().svg_commands(svg, x)
+        graphics = self._e1_graphics()
+        cuts = self._e1_vertical_cuts(payload)
+        try:
+            return graphics.svg_commands(svg, x, cuts=cuts)
+        except TypeError as exc:
+            # Test doubles and older isolated preview clients expose the
+            # original two-argument hook; production graphics always accepts
+            # the calibrated compression keyword.
+            if "unexpected keyword argument 'cuts'" not in str(exc):
+                raise
+            return graphics.svg_commands(svg, x)
 
     def _e1_preview_column(self, x, item, printed_at):
         payload = item["payload"]
         svg = self._e1_svg(payload, self._e1_layout_kind(payload), printed_at)
-        preview = self._e1_graphics().svg_preview(svg)
+        graphics = self._e1_graphics()
+        cuts = self._e1_vertical_cuts(payload)
+        try:
+            preview = graphics.svg_preview(svg, cuts=cuts)
+        except TypeError as exc:
+            if "unexpected keyword argument 'cuts'" not in str(exc):
+                raise
+            preview = graphics.svg_preview(svg)
         return f'<g transform="translate({x},0)">{preview}</g>'
 
     def _column(self, x, item, printed_at):
@@ -1305,11 +1344,16 @@ class ScmPrelabelService:
         local_printed_at = actual_printed_at.astimezone(
             _station_timezone(timezone_name)
         ).strftime("%d/%m/%Y %H:%M")
-        sheet_height = 400
+        physical_e1 = any(
+            self._e1_layout_kind(item["payload"])
+            for item in labels
+        )
+        sheet_width = self.E1_PHYSICAL_WIDTH if physical_e1 else 872
+        sheet_height = self.E1_PHYSICAL_HEIGHT if physical_e1 else 400
         sheets = []
         for index, row in enumerate(physical_sheets):
             content = (
-                '<rect width="872" height="400" fill="#e9edf2"/>'
+                f'<rect width="{sheet_width}" height="{sheet_height}" fill="#e9edf2"/>'
                 + ''.join(self._svg_column(x, label, local_printed_at)
                           for x, label in zip((self.LEFT_X, self.RIGHT_X), row))
             )
@@ -1320,9 +1364,13 @@ class ScmPrelabelService:
         total_height = sheet_height * len(physical_sheets)
         return (
             '<svg xmlns="http://www.w3.org/2000/svg" '
-            f'viewBox="0 0 872 {total_height}" width="109mm" '
-            f'height="{50 * len(physical_sheets)}mm" '
-            'role="img" aria-label="Vista previa física de etiquetas">'
+            f'viewBox="0 0 {sheet_width} {total_height}" '
+            + (
+                f'width="{sheet_width}px" height="{total_height}px" '
+                if physical_e1 else
+                f'width="109mm" height="{50 * len(physical_sheets)}mm" '
+            )
+            + 'role="img" aria-label="Vista previa física de etiquetas">'
             + "".join(sheets)
             + "</svg>"
         )
@@ -1338,17 +1386,30 @@ class ScmPrelabelService:
         local_printed_at = actual_printed_at.astimezone(
             _station_timezone(timezone_name)
         ).strftime("%d/%m/%Y %H:%M")
+        physical_e1 = any(
+            self._e1_layout_kind(item["payload"])
+            for item in labels
+        )
         pages = []
         for row in physical_sheets:
             pages.append("CLS")
             pages.extend(self._column(x, label, local_printed_at)
                          for x, label in zip((self.LEFT_X, self.RIGHT_X), row))
             pages.append("PRINT 1,1")
-        return "\n".join((
-            "SIZE 109 mm, 50 mm",
-            "GAP 3 mm, 0 mm",
-            "SET REFERENCE 0,0",
-            "DIRECTION 1",
+        header = (
+            [
+                f"SIZE {self.E1_PHYSICAL_WIDTH} dot,{self.E1_PHYSICAL_HEIGHT} dot",
+                f"GAP {self.E1_PHYSICAL_GAP} dot,0 dot",
+                "DIRECTION 1",
+                "REFERENCE 0,0",
+            ] if physical_e1 else [
+                "SIZE 109 mm, 50 mm",
+                "GAP 3 mm, 0 mm",
+                "SET REFERENCE 0,0",
+                "DIRECTION 1",
+            ]
+        )
+        return "\n".join((*header,
             "SET TEAR ON",
             "OFFSET 0 mm",
             "CODEPAGE UTF-8",

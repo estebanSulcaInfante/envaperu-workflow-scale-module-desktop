@@ -10,6 +10,7 @@ from PIL import Image, ImageFont
 import resvg_py
 
 CELL = 400
+PHYSICAL_HEIGHT = 382
 _INK = re.compile(b"\x00+")
 
 
@@ -63,13 +64,52 @@ def _raster(svg, fonts):
         return image.convert("L").point(lambda v: 255 if v >= 128 else 0, "1")
 
 
-def svg_commands(svg, x):
+def compress_vertical(image, cuts):
+    """Remove only declared blank gutters for the calibrated 382-dot profile.
+
+    The source design is authored on a 400-dot cell. The TE200 profile read
+    from the plant roll has 382 dots of usable page height, so the approved
+    layout removes 19 dots from whitespace gutters. Never silently crop
+    dynamic content: an occupied gutter is a render error and must be fixed in
+    the layout or rejected before printer bytes are sent.
+    """
+    if not cuts:
+        return image
+    ordered = sorted((int(start), int(end)) for start, end in cuts)
+    previous_end = 0
+    for start, end in ordered:
+        if start < 0 or end <= start or end > image.height or start < previous_end:
+            raise ValueError("Intervalo de compresion E1 invalido")
+        if image.crop((11, start, image.width - 11, end)).convert("L").getextrema() != (255, 255):
+            raise ValueError(
+                f"El contenido dinamico invade el gutter E1 {start}:{end}; no se recorta"
+            )
+        previous_end = end
+    output = Image.new("1", (image.width, PHYSICAL_HEIGHT), 1)
+    destination = 0
+    cut_index = 0
+    for source_y in range(image.height):
+        while cut_index < len(ordered) and source_y >= ordered[cut_index][1]:
+            cut_index += 1
+        if cut_index < len(ordered):
+            start, end = ordered[cut_index]
+            if start <= source_y < end:
+                continue
+        if destination >= PHYSICAL_HEIGHT:
+            raise ValueError("El raster E1 excede el perfil fisico de 382 puntos")
+        output.paste(image.crop((0, source_y, image.width, source_y + 1)), (0, destination))
+        destination += 1
+    return output
+
+
+def svg_commands(svg, x, *, cuts=None):
     """Emit black rectangles as ASCII TSPL, keeping spooler encoding and audit hashes intact."""
-    data = _raster(svg, _font_paths()).convert("L").tobytes()
+    raster = compress_vertical(_raster(svg, _font_paths()), cuts)
+    data = raster.convert("L").tobytes()
     open_runs = {}
     commands = []
-    for y in range(CELL + 1):
-        row = data[y * CELL:(y + 1) * CELL]
+    for y in range(raster.height + 1):
+        row = data[y * CELL:(y + 1) * CELL] if y < raster.height else b""
         spans = {match.span() for match in _INK.finditer(row)}
         for left, right in sorted(open_runs.keys() - spans):
             top = open_runs.pop((left, right))
@@ -79,11 +119,12 @@ def svg_commands(svg, x):
     return "\r\n".join(commands)
 
 
-def svg_preview(svg):
+def svg_preview(svg, *, cuts=None):
     """Display exactly the same dots as the TSPL, including on clients without Arial."""
     stream = BytesIO()
-    _raster(svg, _font_paths()).save(stream, format="PNG")
+    raster = compress_vertical(_raster(svg, _font_paths()), cuts)
+    raster.save(stream, format="PNG")
     encoded = base64.b64encode(stream.getvalue()).decode("ascii")
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{CELL}" height="{CELL}" '
-            f'viewBox="0 0 {CELL} {CELL}"><image width="{CELL}" height="{CELL}" '
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{CELL}" height="{raster.height}" '
+            f'viewBox="0 0 {CELL} {raster.height}"><image width="{CELL}" height="{raster.height}" '
             f'href="data:image/png;base64,{encoded}"/></svg>')

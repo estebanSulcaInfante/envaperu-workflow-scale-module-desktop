@@ -899,8 +899,6 @@ class ScmPrelabelService:
         contribution_label = "Aporte desde el control anterior" if is_control else "Aporte del último tramo"
         contribution = values["contribution"]
         contribution_text = "-" if contribution in (None, "") else f"+{cls._e1_kg(contribution)} kg"
-        order_label, order_value = cls._order_row(payload)
-        order = f"OT CIERRE: {payload['ot_cierre']}" if payload.get("ot_cierre") else f"{order_label}: {order_value}"
         parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">']
         parts.extend(cls._e1_header(payload))
         product_bottom = 193 if variant else 189
@@ -920,8 +918,7 @@ class ScmPrelabelService:
         if show_units:
             parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14, font_role="regular"), cls._e1_text(384, details[2], f"{values['quantity']} un.", 15, anchor="end", font_role="bold")])
         parts.extend([
-            cls._e1_text(16, 336, order, 10, font_role="regular"),
-            cls._e1_fit_text(16, 350, f"Maquinista: {payload.get('maquinista') or ''}", 210, 14, font_role="regular"),
+            cls._e1_fit_text(16, 350, payload.get("maquinista") or "", 265, 14, font_role="regular"),
             cls._e1_text(384, 350, f"Hora: {str(printed_at or payload.get('hora') or '').split()[-1]}", 14, anchor="end", font_role="regular"),
         ])
         parts.extend(cls._e1_footer("MANGA ABIERTA" if is_control else "MANGA CERRADA"))

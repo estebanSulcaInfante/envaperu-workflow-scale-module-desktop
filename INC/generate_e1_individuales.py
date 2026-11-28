@@ -32,7 +32,7 @@ def common(version, document_type):
         "of_ot": "OF-000129 - OT-000563",
         "fecha_ot": "24/11/2026",
         "maquina": "HT-380 A",
-        "maquinista": "MUESTRA",
+        "maquinista": "Said Villamizar",
         "operador": "Carlos García",
         "turno": "DÍA",
         "pieza": "TOLVA MINERO POWER",

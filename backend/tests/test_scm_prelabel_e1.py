@@ -91,6 +91,8 @@ def test_e1_comprobantes_usan_svg_interno_y_pie_operativo(
     payload = _payload(
         version,
         document_type=document_type,
+        maquinista="Said Villamizar",
+        ot_cierre="OT-000701",
         peso_neto_real_kg="6.100",
         aporte_desde_control_anterior_kg="1.200",
         peso_fabricado_teorico_kg="6.000",
@@ -108,6 +110,11 @@ def test_e1_comprobantes_usan_svg_interno_y_pie_operativo(
     assert calls
     svg = calls[0][0]
     assert expected_footer in svg
+    fields = [node.text for node in ET.fromstring(svg).iter() if node.tag.endswith("text")]
+    assert "Said Villamizar" in fields
+    assert CODE in fields
+    assert "Maquinista:" not in svg
+    assert payload["ot_cierre"] not in svg
     assert 'font-family="Arial"' in svg
     assert 'font-stretch="condensed"' in svg
     assert 'font-weight="700"' in svg
@@ -278,7 +285,8 @@ def test_e1_long_text_is_measured_and_kept_inside_cells():
     assert piece in post_svg and color in post_svg and variant in post_svg
     assert 'x="99" y="184"' in post_svg
     _assert_measured_width(post_svg, variant, 285)
-    _assert_measured_width(post_svg, f"Maquinista: MAQUINISTA CON NOMBRE OPERATIVO EXTRA LARGO", 210)
+    _assert_measured_width(post_svg, post["maquinista"], 265)
+    assert post["of_ot"] not in post_svg
 
 
 def test_e1_typography_assigns_pdf_roles_to_primary_and_detail_text():

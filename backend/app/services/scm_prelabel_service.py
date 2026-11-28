@@ -713,12 +713,19 @@ class ScmPrelabelService:
         return plant_label_graphics
 
     @staticmethod
-    def _e1_text(x, y, value, size=14, *, anchor="start", text_length=None):
+    def _e1_text(x, y, value, size=14, *, anchor="start", text_length=None, font_role="narrow"):
         length_attr = "" if text_length is None else f' textLength="{text_length}" lengthAdjust="spacingAndGlyphs"'
+        if font_role == "bold":
+            family, stretch, weight = "Arial", "normal", "700"
+        elif font_role == "regular":
+            family, stretch, weight = "Arial", "normal", "400"
+        else:
+            family, stretch, weight = "Arial Narrow, Arial", "condensed", "700"
         return (
-            f'<text x="{x}" y="{y}" font-family="Arial" '
-            f'font-stretch="condensed" font-size="{size}px" '
-            f'font-weight="700" text-anchor="{anchor}" fill="#111"{length_attr}>'
+            f'<text x="{x}" y="{y}" font-family="{family}" '
+            f'font-stretch="{stretch}" font-size="{size}px" '
+            f'font-weight="{weight}" data-font-role="{font_role}" '
+            f'text-anchor="{anchor}" fill="#111"{length_attr}>'
             f'{escape(str(value if value is not None else ""), quote=True)}</text>'
         )
 
@@ -741,26 +748,29 @@ class ScmPrelabelService:
         return False
 
     @classmethod
-    def _e1_fit_text(cls, x, y, value, max_width, size=14, *, anchor="start", min_size=8):
-        """Fit measured Arial Narrow Bold text inside its physical cell."""
+    def _e1_fit_text(cls, x, y, value, max_width, size=14, *, anchor="start", min_size=8, font_role="narrow"):
+        """Fit measured E1 text inside its physical cell using its selected face."""
         text = str(value if value is not None else "")
         if not text:
-            return cls._e1_text(x, y, text, size, anchor=anchor)
+            return cls._e1_text(x, y, text, size, anchor=anchor, font_role=font_role)
         try:
             from PIL import ImageFont
-            font_path = os.environ.get("SCM_ARIAL_NARROW_BOLD") or str(
-                Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "ARIALNB.TTF"
-            )
+            fonts = {
+                "narrow": os.environ.get("SCM_ARIAL_NARROW_BOLD") or str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "ARIALNB.TTF"),
+                "bold": os.environ.get("SCM_ARIAL_BOLD") or str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "ARIALBD.TTF"),
+                "regular": os.environ.get("SCM_ARIAL_REGULAR") or str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "ARIAL.TTF"),
+            }
+            font_path = fonts.get(font_role, fonts["narrow"])
             measured = ImageFont.truetype(font_path, size).getlength(text)
             if measured <= max_width:
-                return cls._e1_text(x, y, text, size, anchor=anchor)
+                return cls._e1_text(x, y, text, size, anchor=anchor, font_role=font_role)
             fitted = max(min_size, int(size * max_width / measured))
             fitted_width = ImageFont.truetype(font_path, fitted).getlength(text)
             if fitted_width <= max_width:
-                return cls._e1_text(x, y, text, fitted, anchor=anchor)
-            return cls._e1_text(x, y, text, fitted, anchor=anchor, text_length=max_width)
+                return cls._e1_text(x, y, text, fitted, anchor=anchor, font_role=font_role)
+            return cls._e1_text(x, y, text, fitted, anchor=anchor, text_length=max_width, font_role=font_role)
         except (ImportError, OSError, AttributeError, ValueError):
-            return cls._e1_text(x, y, text, size, anchor=anchor)
+            return cls._e1_text(x, y, text, size, anchor=anchor, font_role=font_role)
 
     @staticmethod
     def _e1_operational_context(payload):
@@ -823,20 +833,21 @@ class ScmPrelabelService:
             '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
             cls._e1_line(7, 99, 393, 99), cls._e1_line(7, 245, 393, 245),
             cls._e1_line(260, 99, 260, 245),
-            cls._e1_fit_text(200, 42, of_value, 245, 38, anchor="middle"),
-            cls._e1_fit_text(16, 71, f"PZA: {payload.get('pieza') or payload.get('pieza_color') or ''}", 377),
-            cls._e1_fit_text(16, 92, f"COLOR: {payload.get('color') or ''}", 377),
+            cls._e1_fit_text(200, 42, of_value, 245, 43, anchor="middle", font_role="bold"),
+            cls._e1_fit_text(16, 71, f"PZA: {payload.get('pieza') or payload.get('pieza_color') or ''}", 377, 19),
+            cls._e1_fit_text(16, 92, f"COLOR: {payload.get('color') or ''}", 377, 19),
         ]
         y = 119 if not payload.get("op") else 114
         step = 17 if payload.get("op") else 19
+        row_size = 17 if payload.get("op") else 19
         for label, value in rows:
-            parts.append(cls._e1_fit_text(16, y, f"{label}: {'' if value is None else value}", 377))
+            parts.append(cls._e1_fit_text(16, y, f"{label}: {'' if value is None else value}", 377, row_size))
             y += step
         number = str(correlativo)
-        parts.append(cls._e1_text(326, 184, number, 74, anchor="middle"))
+        parts.append(cls._e1_text(326, 184, number, 96, anchor="middle", font_role="bold"))
         for left, top, width, height in _code128_b_bars(code):
             parts.append(f'<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="#111" data-role="barcode" />')
-        parts.append(cls._e1_fit_text(200, 362, code, 370, 15, anchor="middle"))
+        parts.append(cls._e1_fit_text(200, 362, code, 370, 22, anchor="middle", font_role="bold"))
         parts.append("</svg>")
         return "".join(parts)
 
@@ -848,18 +859,18 @@ class ScmPrelabelService:
         return [
             '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
             cls._e1_line(7, 82, 393, 82), cls._e1_line(134, 8, 134, 82), cls._e1_line(282, 8, 282, 82),
-            cls._e1_line(7, 113, 393, 113), cls._e1_text(70, 25, "MÁQUINA", 14, anchor="middle"),
-            cls._e1_text(208, 25, "FECHA Y TURNO", 14, anchor="middle"), cls._e1_text(337, 25, "MANGA", 14, anchor="middle"),
-            cls._e1_fit_text(70, 65, context["maquina"], 120, 22, anchor="middle"),
-            cls._e1_fit_text(208, 48, payload.get("fecha_ot"), 140, 14, anchor="middle"),
-            cls._e1_fit_text(208, 70, context["turno"], 140, 17, anchor="middle"),
-            cls._e1_text(337, 66, number, 28, anchor="middle"),
-            cls._e1_text(16, 104, "ID DE MANGA", 14), cls._e1_fit_text(122, 104, code, 265, 17),
+            cls._e1_line(7, 113, 393, 113), cls._e1_text(70, 25, "MÁQUINA", 14, anchor="middle", font_role="bold"),
+            cls._e1_text(208, 25, "FECHA Y TURNO", 14, anchor="middle", font_role="bold"), cls._e1_text(337, 25, "MANGA", 14, anchor="middle", font_role="bold"),
+            cls._e1_fit_text(70, 65, context["maquina"], 120, 25, anchor="middle", font_role="bold"),
+            cls._e1_fit_text(208, 48, payload.get("fecha_ot"), 140, 20, anchor="middle", font_role="bold"),
+            cls._e1_fit_text(208, 70, context["turno"], 140, 20, anchor="middle", font_role="bold"),
+            cls._e1_text(337, 66, number, 36, anchor="middle", font_role="bold"),
+            cls._e1_text(16, 104, "ID DE MANGA", 14), cls._e1_fit_text(122, 104, code, 265, 19, font_role="bold"),
         ]
 
     @classmethod
     def _e1_footer(cls, title):
-        return ['<rect x="8" y="365" width="384" height="29" fill="#111" data-role="footer" />', cls._e1_text(200, 387, title, 20, anchor="middle").replace('fill="#111"', 'fill="white"')]
+        return ['<rect x="8" y="365" width="384" height="29" fill="#111" data-role="footer" />', cls._e1_text(200, 387, title, 18, anchor="middle", font_role="bold").replace('fill="#111"', 'fill="white"')]
 
     @classmethod
     def _e1_weight_svg(cls, payload, kind, printed_at):
@@ -885,22 +896,22 @@ class ScmPrelabelService:
         parts.extend(cls._e1_header(payload))
         parts.extend([cls._e1_line(7, 180 if not variant else 193, 393, 180 if not variant else 193),
                       cls._e1_line(7, net_rule, 393, net_rule), cls._e1_line(7, 322, 393, 322),
-                      cls._e1_text(16, 127, "PIEZA", 14), cls._e1_fit_text(16, 145 if variant else 153, piece, 377, 22),
-                      cls._e1_text(16, 165 if variant else 174, "COLOR", 14), cls._e1_fit_text(83, 165 if variant else 174, color, 301, 20, anchor="start"),
-                      cls._e1_text(16, net_label_y, net_label, 17), cls._e1_text(384, net_value_y, f"{cls._e1_kg(values['net'])} kg", 34, anchor="end"),
-                      cls._e1_text(16, details[0], contribution_label, 14), cls._e1_text(384, details[0], contribution_text, 14, anchor="end")])
+                      cls._e1_text(16, 127, "PIEZA", 14, font_role="bold"), cls._e1_fit_text(16, 145 if variant else 153, piece, 377, 21 if variant else 26, font_role="bold"),
+                      cls._e1_text(16, 165 if variant else 174, "COLOR", 14, font_role="bold"), cls._e1_fit_text(83, 165 if variant else 174, color, 301, 20 if variant else 25, anchor="start", font_role="bold"),
+                      cls._e1_text(16, net_label_y, net_label, 17, font_role="bold"), cls._e1_fit_text(384, net_value_y, f"{cls._e1_kg(values['net'])} kg", 205, 40, anchor="end", font_role="bold"),
+                      cls._e1_text(16, details[0], contribution_label, 14, font_role="regular"), cls._e1_text(384, details[0], contribution_text, 16, anchor="end", font_role="bold")])
         if not is_control and values["fabricated_theoretical"] is not None:
-            parts.append(cls._e1_text(16, details[1], "Peso fabricado teórico", 14))
-            parts.append(cls._e1_text(384, details[1], f"{cls._e1_kg(values['fabricated_theoretical'])} kg", 14, anchor="end"))
+            parts.append(cls._e1_text(16, details[1], "Peso fabricado teórico", 14, font_role="regular"))
+            parts.append(cls._e1_text(384, details[1], f"{cls._e1_kg(values['fabricated_theoretical'])} kg", 15, anchor="end", font_role="bold"))
         if variant:
-            parts.extend([cls._e1_text(16, 184, "VARIANTE", 14), cls._e1_fit_text(99, 184, variant, 285, 14)])
+            parts.extend([cls._e1_text(16, 184, "VARIANTE", 14, font_role="bold"), cls._e1_fit_text(99, 184, variant, 285, 19, font_role="bold")])
         show_units = (not is_control and values["quantity"] is not None and not cls._e1_is_kg(payload))
         if show_units:
-            parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14), cls._e1_text(384, details[2], f"{values['quantity']} un.", 14, anchor="end")])
+            parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14, font_role="regular"), cls._e1_text(384, details[2], f"{values['quantity']} un.", 15, anchor="end", font_role="bold")])
         parts.extend([
-            cls._e1_text(16, 336, order, 10),
-            cls._e1_fit_text(16, 350, f"Maquinista: {payload.get('maquinista') or ''}", 210, 14),
-            cls._e1_text(384, 350, f"Hora: {str(printed_at or payload.get('hora') or '').split()[-1]}", 14, anchor="end"),
+            cls._e1_text(16, 336, order, 10, font_role="regular"),
+            cls._e1_fit_text(16, 350, f"Maquinista: {payload.get('maquinista') or ''}", 210, 14, font_role="regular"),
+            cls._e1_text(384, 350, f"Hora: {str(printed_at or payload.get('hora') or '').split()[-1]}", 14, anchor="end", font_role="regular"),
         ])
         parts.extend(cls._e1_footer("MANGA ABIERTA" if is_control else "MANGA CERRADA"))
         parts.append("</svg>")

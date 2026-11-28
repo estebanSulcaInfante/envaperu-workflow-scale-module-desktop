@@ -20,7 +20,11 @@ def _assert_measured_width(svg, text, max_width):
             continue
         size = int(float((node.get("font-size") or "14px").removesuffix("px")))
         from PIL import ImageFont
-        font = ImageFont.truetype("C:/Windows/Fonts/ARIALNB.TTF", size)
+        font_name = {
+            "bold": "C:/Windows/Fonts/ARIALBD.TTF",
+            "regular": "C:/Windows/Fonts/ARIAL.TTF",
+        }.get(node.get("data-font-role"), "C:/Windows/Fonts/ARIALNB.TTF")
+        font = ImageFont.truetype(font_name, size)
         measured = font.getlength(text)
         forced = float(node.get("textLength") or measured)
         assert min(measured, forced) <= max_width + 1
@@ -275,3 +279,40 @@ def test_e1_long_text_is_measured_and_kept_inside_cells():
     assert 'x="99" y="184"' in post_svg
     _assert_measured_width(post_svg, variant, 285)
     _assert_measured_width(post_svg, f"Maquinista: MAQUINISTA CON NOMBRE OPERATIVO EXTRA LARGO", 210)
+
+
+def test_e1_typography_assigns_pdf_roles_to_primary_and_detail_text():
+    payload = _payload(
+        "POSTPESAJE_TSPL_6",
+        document_type="POSTPESAJE",
+        peso_neto_real_kg="6.100",
+        pieza="TOLVA MINERO POWER",
+        color="VERDE SÓLIDO",
+    )
+    svg = ScmPrelabelService()._e1_svg(payload, "POSTPESAJE", "24/11/2026 12:00")
+    root = ET.fromstring(svg)
+    by_text = {"".join(node.itertext()): node for node in root.iter() if node.tag.endswith("text")}
+    assert by_text["6,10 kg"].get("data-font-role") == "bold"
+    assert by_text["TOLVA MINERO POWER"].get("data-font-role") == "bold"
+    assert by_text["Aporte del último tramo"].get("data-font-role") == "regular"
+    assert by_text["Hora: 12:00"].get("data-font-role") == "regular"
+
+
+def test_e1_graphics_validate_all_three_installed_faces_before_raster(monkeypatch):
+    import plant_label_graphics as graphics
+
+    calls = []
+    monkeypatch.setattr(graphics, "_check_face", lambda path, style: calls.append((path, style)))
+    graphics._font_paths()
+    assert [style for _, style in calls] == ["bold", "regular"]
+
+
+def test_e1_max_capture_weight_stays_in_the_value_cell():
+    payload = _payload(
+        "POSTPESAJE_TSPL_6",
+        document_type="POSTPESAJE",
+        peso_neto_real_kg="1000.000",
+    )
+    svg = ScmPrelabelService()._e1_svg(payload, "POSTPESAJE", "24/11/2026 12:00")
+    assert "1000,00 kg" in svg
+    _assert_measured_width(svg, "1000,00 kg", 205)

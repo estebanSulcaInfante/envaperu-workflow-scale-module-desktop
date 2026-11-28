@@ -22,6 +22,20 @@ def _font_path():
     return str(font)
 
 
+def _font_paths():
+    """Return the three faces used by the approved E1 typography."""
+    windows_fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    bold = Path(os.environ.get("SCM_ARIAL_BOLD", windows_fonts / "ARIALBD.TTF"))
+    regular = Path(os.environ.get("SCM_ARIAL_REGULAR", windows_fonts / "ARIAL.TTF"))
+    paths = [_font_path(), str(bold), str(regular)]
+    if not bold.is_file() or not regular.is_file():
+        raise ValueError("Instale Arial, Arial Bold y Arial Narrow Bold para imprimir la etiqueta.")
+    _check_font(paths[0])
+    _check_face(paths[1], "bold")
+    _check_face(paths[2], "regular")
+    return paths
+
+
 @lru_cache(maxsize=4)
 def _check_font(path):
     family, style = ImageFont.truetype(path, 20).getname()
@@ -29,23 +43,44 @@ def _check_font(path):
         raise ValueError("El archivo configurado para la etiqueta debe ser Arial Narrow Bold.")
 
 
+@lru_cache(maxsize=4)
+def _check_face(path, expected_style):
+    family, style = ImageFont.truetype(path, 20).getname()
+    if family.lower() != "arial" or style.lower() != expected_style:
+        raise ValueError(f"El archivo configurado para la etiqueta debe ser Arial {expected_style}.")
+
+
 def check_station_font():
     """Check the print dependency before activating a station release."""
     _check_font(_font_path())
+    _, bold, regular = _font_paths()
+    _check_face(bold, "bold")
+    _check_face(regular, "regular")
 
 
 @lru_cache(maxsize=12)
 def _raster(svg, font):
     _check_font(font)
+    fonts = _font_paths()
     root = ET.fromstring(svg)
     for node in root.iter():
         if node.tag.rsplit("}", 1)[-1] in {"text", "tspan"}:
-            node.set("font-family", "Arial Narrow, Arial")
-            node.set("font-weight", "700")
-            node.set("font-stretch", "condensed")
+            role = node.get("data-font-role", "narrow")
+            if role == "bold":
+                node.set("font-family", "Arial")
+                node.set("font-weight", "700")
+                node.set("font-stretch", "normal")
+            elif role == "regular":
+                node.set("font-family", "Arial")
+                node.set("font-weight", "400")
+                node.set("font-stretch", "normal")
+            else:
+                node.set("font-family", "Arial Narrow, Arial")
+                node.set("font-weight", "700")
+                node.set("font-stretch", "condensed")
     png = resvg_py.svg_to_bytes(svg_string=ET.tostring(root, encoding="unicode"),
                                 width=CELL, height=CELL, dpi=96, background="white",
-                                skip_system_fonts=True, font_files=[font])
+                                skip_system_fonts=True, font_files=fonts)
     with Image.open(BytesIO(png)) as image:
         return image.convert("L").point(lambda v: 255 if v >= 128 else 0, "1")
 

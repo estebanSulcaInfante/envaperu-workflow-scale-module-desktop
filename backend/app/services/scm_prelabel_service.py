@@ -713,8 +713,11 @@ class ScmPrelabelService:
         return plant_label_graphics
 
     @staticmethod
-    def _e1_text(x, y, value, size=14, *, anchor="start", text_length=None, font_role="narrow"):
+    def _e1_text(x, y, value, size=14, *, anchor="start", text_length=None, font_role="narrow", ink="#111"):
         length_attr = "" if text_length is None else f' textLength="{text_length}" lengthAdjust="spacingAndGlyphs"'
+        # Grow the glyph outline before reducing to thermal dots. Small text
+        # needs less expansion to preserve its counters and accent marks.
+        outline = min(1.75, max(0, (size - 7) * 0.055))
         if font_role == "bold":
             family, stretch, weight = "Arial", "normal", "700"
         elif font_role == "regular":
@@ -725,7 +728,8 @@ class ScmPrelabelService:
             f'<text x="{x}" y="{y}" font-family="{family}" '
             f'font-stretch="{stretch}" font-size="{size}px" '
             f'font-weight="{weight}" data-font-role="{font_role}" '
-            f'text-anchor="{anchor}" fill="#111"{length_attr}>'
+            f'text-anchor="{anchor}" fill="{ink}" stroke="{ink}" '
+            f'stroke-width="{outline:.2f}" stroke-linejoin="round"{length_attr}>'
             f'{escape(str(value if value is not None else ""), quote=True)}</text>'
         )
 
@@ -753,6 +757,8 @@ class ScmPrelabelService:
         text = str(value if value is not None else "")
         if not text:
             return cls._e1_text(x, y, text, size, anchor=anchor, font_role=font_role)
+        # Reserve the outline on both ends when fitting to a physical cell.
+        max_width -= 3
         try:
             from PIL import ImageFont
             fonts = {
@@ -870,7 +876,10 @@ class ScmPrelabelService:
 
     @classmethod
     def _e1_footer(cls, title):
-        return ['<rect x="8" y="365" width="384" height="29" fill="#111" data-role="footer" />', cls._e1_text(200, 387, title, 18, anchor="middle", font_role="bold").replace('fill="#111"', 'fill="white"')]
+        return [
+            '<rect x="8" y="365" width="384" height="29" fill="#111" data-role="footer" />',
+            cls._e1_text(200, 387, title, 18, anchor="middle", font_role="bold", ink="white"),
+        ]
 
     @classmethod
     def _e1_weight_svg(cls, payload, kind, printed_at):
@@ -884,7 +893,7 @@ class ScmPrelabelService:
             piece = payload["historical_description"]
         net_rule = 247 if variant else 234
         net_label_y = 227 if variant else 214
-        net_value_y = 237 if variant else 224
+        net_value_y = 236 if variant else 223
         details = (266, 288, 311) if variant else (257, 285, 313)
         net_label = "PESO NETO REAL" if is_control else "PESO NETO"
         contribution_label = "Aporte desde el control anterior" if is_control else "Aporte del último tramo"

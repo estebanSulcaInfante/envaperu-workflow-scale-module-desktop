@@ -332,15 +332,19 @@ def test_e1_control_uses_the_plant_reference_scale_in_emitted_dots():
             if x < 464:
                 x -= 24
                 pen.rectangle((x, y, x+w-1, y+h-1), fill=1)
-    # Width and height at 203 dpi for the plant PDF's ID, piece and net weight.
-    for rectangle, expected in [((117,85,390,111), (205,14)),
-                                ((12,130,390,155), (298,19)),
-                                ((207,191,388,233), (130,37))]:
+    # Same nominal text size, with more ink than the previous TE200 proof.
+    for rectangle, expected, old_ink in [((117,85,390,111), (206,14), 1205),
+                                        ((12,130,390,155), (298,19), 2397),
+                                        ((207,191,388,233), (132,37), 1633)]:
         field = ink.crop(rectangle)
         left, top, right, bottom = field.getbbox()
         assert abs((right - left) - expected[0]) <= 5
-        assert abs((bottom - top) - expected[1]) <= 1
-    assert 1500 < ink.crop((207,191,388,233)).histogram()[1] < 1750
+        assert abs((bottom - top) - expected[1]) <= 3
+        assert old_ink * 1.15 <= field.histogram()[1] <= old_ink * 1.50
+    # Small dark lettering and white lettering on the black footer thicken
+    # in opposite directions. The old proof had 511 dark and 954 white dots.
+    assert ink.crop((13, 240, 264, 265)).histogram()[1] > 575
+    assert ink.crop((11, 368, 389, 393)).histogram()[0] > 1050
 
 
 def test_e1_activation_reports_missing_arial_faces(monkeypatch, tmp_path):

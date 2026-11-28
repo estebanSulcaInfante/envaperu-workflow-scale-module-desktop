@@ -203,6 +203,75 @@ def _finish_reweigh_print(attempt_key, status, response=None):
         connection.close()
 
 
+def _return_print_connection():
+    connection = sqlite3.connect(str(_db_path()), timeout=8)
+    connection.row_factory = sqlite3.Row
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS mesa_retorno_prints (
+            attempt_key TEXT PRIMARY KEY,
+            codigo TEXT NOT NULL,
+            status TEXT NOT NULL,
+            response_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    return connection
+
+
+def _reserve_return_print(codigo, attempt_key):
+    """Reserve one return-label emission; replaying a key never prints twice."""
+    if not isinstance(attempt_key, str) or not attempt_key.strip():
+        raise ValueError("Falta print_key: cada impresión automática debe identificarse explícitamente.")
+    attempt_key = attempt_key.strip()
+    connection = _return_print_connection()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM mesa_retorno_prints WHERE attempt_key = ?", (attempt_key,)
+        ).fetchone()
+        now = datetime.now(timezone.utc).isoformat()
+        if row is not None:
+            if row["codigo"] != str(codigo):
+                raise ValueError("print_key ya pertenece a otro retorno.")
+            if row["status"] == "QUEUED":
+                connection.commit()
+                return {"status": "QUEUED", "response": json.loads(row["response_json"] or "{}"), "replayed": True}
+            if row["status"] in {"STARTED", "UNKNOWN"}:
+                connection.commit()
+                return {"status": "UNKNOWN", "replayed": False}
+            connection.execute(
+                "UPDATE mesa_retorno_prints SET status = 'STARTED', updated_at = ? WHERE attempt_key = ?",
+                (now, attempt_key),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO mesa_retorno_prints (attempt_key, codigo, status, created_at, updated_at) VALUES (?, ?, 'STARTED', ?, ?)",
+                (attempt_key, str(codigo), now, now),
+            )
+        connection.commit()
+        return {"status": "STARTED", "attempt_key": attempt_key, "replayed": False}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _finish_return_print(attempt_key, status, response=None):
+    connection = _return_print_connection()
+    try:
+        connection.execute(
+            "UPDATE mesa_retorno_prints SET status = ?, response_json = ?, updated_at = ? WHERE attempt_key = ?",
+            (status, json.dumps(response or {}, ensure_ascii=False), datetime.now(timezone.utc).isoformat(), attempt_key),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def return_label_data(codigo: str):
     """Obtiene el retorno ya confirmado sin convertirlo en un pesaje nuevo."""
     central = current_app.extensions.get("mesa_central")
@@ -215,7 +284,7 @@ def return_label_data(codigo: str):
         row = connection.execute(
             """
             SELECT u.code AS codigo, u.label_id, u.piece AS pieza, u.color,
-                   u.origins_json, r.net_kg AS neto
+                   u.origins_json, r.net_kg AS neto, r.request_id AS receipt_operation_id
             FROM units u LEFT JOIN receipts r ON r.code = u.code
             WHERE u.code = ?
             """,
@@ -380,17 +449,49 @@ def register_printer_routes(app):
             return jsonify(error="Retorno no encontrado"), 404
         payload = request.get_json(silent=True) or {}
         preview = f"/api/mesa/retornos/etiquetas/{codigo}.svg?formato=50x50"
+        print_key = payload.get("print_key")
         try:
             kind = "retorno" if unit.get("neto") is not None else "identidad"
+            expected_kind = payload.get("expected_kind")
+            if expected_kind is not None and expected_kind != kind:
+                return jsonify(
+                    error="La identidad cambió de tipo; no se imprimió una etiqueta de otra operación.",
+                    code="LABEL_KIND_MISMATCH",
+                ), 409
+            expected_operation_id = payload.get("expected_operation_id")
+            actual_operation_id = unit.get("receipt_operation_id") or unit.get("operation_id")
+            if expected_operation_id and str(actual_operation_id or "") != str(expected_operation_id):
+                return jsonify(
+                    error="Este comprobante pertenece a un ciclo anterior; no se imprimió otra etiqueta.",
+                    code="RECEIPT_CYCLE_MISMATCH",
+                ), 409
+            # Render/validate before reserving. A malformed label never
+            # becomes STARTED/UNKNOWN and remains safely retryable.
+            tspl = render_sticker(unit, kind, "50x50", "tspl", strict_qr=central is not None)
+            reservation = _reserve_return_print(codigo, print_key) if print_key else None
+            if reservation and reservation["status"] == "QUEUED":
+                return jsonify(**reservation["response"], replayed=True), 202
+            if reservation and reservation["status"] == "UNKNOWN":
+                return jsonify(
+                    error="El intento anterior quedó con emisión desconocida. Revise físicamente; reintente solo la impresión con una nueva intención.",
+                    code="EMISSION_UNCERTAIN", recoverable=True, safe_to_retry=False, preview_url=preview,
+                ), 503
             result = _printer(app).print_tspl(
-                render_sticker(unit, kind, "50x50", "tspl", strict_qr=central is not None),
+                tspl,
                 payload.get("printer_name"),
             )
             copies = 1 if kind == "identidad" else 2
-            return jsonify(**result, copies=copies, codigo=codigo, kind=kind, preview_url=preview), 202
+            response = {**result, "copies": copies, "codigo": codigo, "kind": kind, "preview_url": preview, "print_key": print_key}
+            if reservation:
+                _finish_return_print(print_key, "QUEUED", response)
+            return jsonify(**response), 202
         except (ValueError, PrinterUnavailable, PrinterEmissionUncertain) as error:
             if isinstance(error, ValueError):
                 return jsonify(error=str(error)), 422
+            if print_key and isinstance(error, PrinterEmissionUncertain):
+                _finish_return_print(print_key, "UNKNOWN")
+            elif print_key and isinstance(error, PrinterUnavailable):
+                _finish_return_print(print_key, "RETRYABLE")
             return _error_response(error, preview)
 
 

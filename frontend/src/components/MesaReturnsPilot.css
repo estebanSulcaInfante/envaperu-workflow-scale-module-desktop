@@ -205,7 +205,6 @@
 .mesa-success-result .btn { width: fit-content; margin-top: 0.35rem; }
 
 .mesa-reference-section + .mesa-reference-section { border-top: 1px solid var(--mesa-line); }
-.mesa-example-list { display: grid; }
 .mesa-example-row { align-items: flex-start; }
 .mesa-example-row .btn { flex: 0 0 auto; min-height: 2.2rem; padding: 0.35rem 0.55rem; font-size: 0.72rem; }
 .mesa-receipts ul { display: grid; gap: 0.55rem; margin: 0; padding: 0; list-style: none; }

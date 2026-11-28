@@ -92,19 +92,34 @@ def _measurement_envelope(db, path, data, key):
         raise CentralError("Captura el peso estable de la balanza.", 409)
     code = data.get("codigo") if path.endswith(("pesajes", "repesajes")) else data.get("code")
     digest = hashlib.sha256(json.dumps([path, data, token], sort_keys=True).encode()).hexdigest()
-    with closing(sqlite3.connect(db, timeout=8)) as conn, conn:
-        conn.row_factory = sqlite3.Row
-        conn.execute("BEGIN IMMEDIATE")
-        previous = conn.execute("SELECT * FROM mesa_envio_pesaje WHERE clave=?", (str(key),)).fetchone()
-        if previous:
-            if previous["huella"] != digest:
-                raise CentralError("La operación pendiente corresponde a otra medición.", 409)
-            return json.loads(previous["contenido"])
+
+    def field(payload, *names):
+        for name in names:
+            if name in payload:
+                return payload[name]
+        return None
+
+    def same_intent(previous_payload):
+        for names in (("code", "codigo"), ("request_id",), ("label_id", "labelId"), ("operation_id", "operationId")):
+            previous_value = field(previous_payload, *names)
+            current_value = field(data, *names)
+            if (previous_value is None) != (current_value is None):
+                return False
+            if previous_value is not None and str(previous_value) != str(current_value):
+                return False
+        previous_weight = field(previous_payload, "net_kg", "bruto")
+        current_weight = field(data, "net_kg", "bruto")
+        try:
+            return Decimal(str(previous_weight)) == Decimal(str(current_weight))
+        except (InvalidOperation, TypeError, ValueError):
+            return False
+
+    def validate_new_capture(connection):
         expected = data.get("bruto") if path.endswith(("pesajes", "repesajes")) else data.get("net_kg")
         try:
             if not Decimal(str(expected)).is_finite():
                 raise ValueError()
-            capture = validate_capture(conn, token, code, expected_kg=expected)
+            capture = validate_capture(connection, token, code, expected_kg=expected)
         except (ScaleCaptureError, InvalidOperation, ValueError) as exc:
             raise CentralError("La captura no corresponde al peso o ha caducado. Vuelve a pesar.", 409) from exc
         if path == "/receive" and capture["base"] != "NT":
@@ -112,6 +127,32 @@ def _measurement_envelope(db, path, data, key):
         if path.endswith(("pesajes", "repesajes")) and capture["base"] == "NT" and data.get("confirmar_sin_tara_indicador") is not True and not (
                 Decimal(str(data.get("tara", -1))) == 0 and data.get("confirmar_tara_cero") is True):
             raise CentralError("Confirma que la balanza está sin tarar.", 409)
+        return capture
+
+    with closing(sqlite3.connect(db, timeout=8)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        previous = conn.execute("SELECT * FROM mesa_envio_pesaje WHERE clave=?", (str(key),)).fetchone()
+        if previous:
+            previous_payload = json.loads(previous["contenido"])
+            if previous["huella"] == digest:
+                return previous_payload
+            if same_intent(previous_payload):
+                # A browser restart can lose the in-memory capture map while
+                # localStorage retains request_id. Validate the fresh token,
+                # then resend the exact frozen envelope; never replace its
+                # attested capture or create a second Central operation.
+                validate_new_capture(conn)
+                return previous_payload
+            if field(previous_payload, "code", "codigo") == field(data, "code", "codigo") and field(previous_payload, "request_id") == field(data, "request_id"):
+                raise CentralError(
+                    "La clave persistida ya tiene otra medición. Se preparará una nueva intención para el ciclo actual.",
+                    409,
+                    {"code": "FROZEN_ENVELOPE_CONFLICT", "expected_net_kg": field(previous_payload, "net_kg", "bruto")},
+                )
+            raise CentralError("La operación pendiente corresponde a otra identidad.", 409)
+
+        capture = validate_new_capture(conn)
         data["captura"] = {k: capture[k] for k in ("token", "codigo", "kg", "base", "captured_at")}
         try:
             conn.execute("INSERT INTO mesa_envio_pesaje VALUES (?,?,?,?)",
@@ -119,6 +160,60 @@ def _measurement_envelope(db, path, data, key):
         except sqlite3.IntegrityError as exc:
             raise CentralError("La lectura ya pertenece a otra operación.", 409) from exc
         return data
+
+
+def _enrich_state_receipts(db, result):
+    """Add the station request id to Central receipts using the frozen envelope.
+
+    Central's operation_id is UUIDv5 derived from the request id, while the
+    station UI keeps the original UUIDv4. The local envelope is the durable
+    correlation source; cycle_id is intentionally not used for this mapping.
+    """
+    if not isinstance(result, dict) or not isinstance(result.get("receipts"), list):
+        return result
+    operation_ids = {
+        str(receipt.get("operation_id") or receipt.get("operationId"))
+        for receipt in result["receipts"]
+        if isinstance(receipt, dict) and (receipt.get("operation_id") or receipt.get("operationId"))
+    }
+    if not operation_ids:
+        return result
+    try:
+        with closing(sqlite3.connect(db, timeout=8)) as conn:
+            rows = []
+            operation_list = list(operation_ids)
+            for start in range(0, len(operation_list), 500):
+                chunk = operation_list[start:start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows.extend(conn.execute(
+                    f"SELECT clave, contenido FROM mesa_envio_pesaje WHERE clave IN ({placeholders})",
+                    chunk,
+                ).fetchall())
+    except sqlite3.OperationalError:
+        return result
+    by_operation = {}
+    for operation_id, raw_content in rows:
+        try:
+            content = json.loads(raw_content)
+        except (TypeError, ValueError):
+            continue
+        request_id = content.get("request_id") if isinstance(content, dict) else None
+        if request_id:
+            by_operation[str(operation_id)] = str(request_id)
+    if not by_operation:
+        return result
+    enriched = []
+    for receipt in result["receipts"]:
+        if not isinstance(receipt, dict):
+            enriched.append(receipt)
+            continue
+        operation_id = receipt.get("operation_id") or receipt.get("operationId")
+        request_id = by_operation.get(str(operation_id)) if operation_id is not None else None
+        if request_id and not (receipt.get("request_id") or receipt.get("receive_request_id")):
+            enriched.append({**receipt, "request_id": request_id, "receive_request_id": request_id})
+        else:
+            enriched.append(receipt)
+    return {**result, "receipts": enriched}
 
 
 def bind_central(app, central):
@@ -153,6 +248,8 @@ def bind_central(app, central):
             if path == "/inventario/estado" and query.get("vista") == "pendientes":
                 forward_path += "?vista=pendientes"
             result, status = central.call("GET", quote(forward_path, safe="/?=&"))
+            if path == "/state":
+                result = _enrich_state_receipts(db, result)
         else:
             data = request.get_json(silent=True) or {}
             if not isinstance(data, dict) or "captura" in data:

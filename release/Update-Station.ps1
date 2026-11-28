@@ -401,7 +401,7 @@ if (-not $SkipRuntimeInstall) {
         Push-Location -LiteralPath $backendPath
         try {
             & $newPython -c 'from plant_label_graphics import check_station_font; check_station_font()'
-            if ($LASTEXITCODE -ne 0) { throw 'Compruebe la instalación de Arial Narrow Bold en la cuenta operativa antes de activar las etiquetas.' }
+            if ($LASTEXITCODE -ne 0) { throw 'Compruebe Arial Regular, Arial Bold y Arial Narrow Bold para la cuenta operativa. Las rutas se pueden configurar con SCM_ARIAL_REGULAR, SCM_ARIAL_BOLD y SCM_ARIAL_NARROW_BOLD.' }
         } finally { Pop-Location }
     }
 }

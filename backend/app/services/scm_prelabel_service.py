@@ -833,7 +833,7 @@ class ScmPrelabelService:
             '<rect x="7" y="6" width="386" height="387" fill="white" stroke="#111" stroke-width="2" />',
             cls._e1_line(7, 99, 393, 99), cls._e1_line(7, 245, 393, 245),
             cls._e1_line(260, 99, 260, 245),
-            cls._e1_fit_text(200, 42, of_value, 245, 43, anchor="middle", font_role="bold"),
+            cls._e1_fit_text(200, 47, of_value, 245, 43, anchor="middle", font_role="bold"),
             cls._e1_fit_text(16, 71, f"PZA: {payload.get('pieza') or payload.get('pieza_color') or ''}", 377, 19),
             cls._e1_fit_text(16, 92, f"COLOR: {payload.get('color') or ''}", 377, 19),
         ]
@@ -847,7 +847,7 @@ class ScmPrelabelService:
         parts.append(cls._e1_fit_text(326, 207, number, 115, 96, anchor="middle", font_role="bold", min_size=8))
         for left, top, width, height in _code128_b_bars(code):
             parts.append(f'<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="#111" data-role="barcode" />')
-        parts.append(cls._e1_fit_text(200, 362, code, 370, 22, anchor="middle", font_role="bold"))
+        parts.append(cls._e1_fit_text(200, 369, code, 370, 22, anchor="middle", font_role="bold"))
         parts.append("</svg>")
         return "".join(parts)
 
@@ -894,17 +894,19 @@ class ScmPrelabelService:
         order = f"OT CIERRE: {payload['ot_cierre']}" if payload.get("ot_cierre") else f"{order_label}: {order_value}"
         parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">']
         parts.extend(cls._e1_header(payload))
-        parts.extend([cls._e1_line(7, 180 if not variant else 193, 393, 180 if not variant else 193),
+        product_bottom = 193 if variant else 189
+        color_baseline = 165 if variant else 182
+        parts.extend([cls._e1_line(7, product_bottom, 393, product_bottom),
                       cls._e1_line(7, net_rule, 393, net_rule), cls._e1_line(7, 322, 393, 322),
-                      cls._e1_text(16, 127, "PIEZA", 14, font_role="bold"), cls._e1_fit_text(16, 145 if variant else 153, piece, 377, 21 if variant else 26, font_role="bold"),
-                      cls._e1_text(16, 165 if variant else 174, "COLOR", 14, font_role="bold"), cls._e1_fit_text(83, 165 if variant else 174, color, 301, 20 if variant else 25, anchor="start", font_role="bold"),
+                      cls._e1_text(16, 124 if variant else 127, "PIEZA", 14, font_role="bold"), cls._e1_fit_text(16, 143 if variant else 153, piece, 377, 21 if variant else 26, font_role="bold"),
+                      cls._e1_text(16, color_baseline, "COLOR", 14, font_role="bold"), cls._e1_fit_text(83, color_baseline, color, 301, 20 if variant else 25, font_role="bold"),
                       cls._e1_text(16, net_label_y, net_label, 17, font_role="bold"), cls._e1_fit_text(384, net_value_y, f"{cls._e1_kg(values['net'])} kg", 205, 40, anchor="end", font_role="bold"),
                       cls._e1_text(16, details[0], contribution_label, 14, font_role="regular"), cls._e1_text(384, details[0], contribution_text, 16, anchor="end", font_role="bold")])
         if not is_control and values["fabricated_theoretical"] is not None:
             parts.append(cls._e1_text(16, details[1], "Peso fabricado teórico", 14, font_role="regular"))
             parts.append(cls._e1_text(384, details[1], f"{cls._e1_kg(values['fabricated_theoretical'])} kg", 15, anchor="end", font_role="bold"))
         if variant:
-            parts.extend([cls._e1_text(16, 184, "VARIANTE", 14, font_role="bold"), cls._e1_fit_text(99, 184, variant, 285, 19, font_role="bold")])
+            parts.extend([cls._e1_text(16, 184, "VARIANTE", 13, font_role="bold"), cls._e1_fit_text(99, 184, variant, 285, 16, font_role="bold")])
         show_units = (not is_control and values["quantity"] is not None and not cls._e1_is_kg(payload))
         if show_units:
             parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14, font_role="regular"), cls._e1_text(384, details[2], f"{values['quantity']} un.", 15, anchor="end", font_role="bold")])

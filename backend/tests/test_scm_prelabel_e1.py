@@ -318,6 +318,40 @@ def test_e1_max_capture_weight_stays_in_the_value_cell():
     _assert_measured_width(svg, "1000,00 kg", 205)
 
 
+def test_e1_control_uses_the_plant_reference_scale_in_emitted_dots():
+    from PIL import Image, ImageDraw
+
+    payload = _payload("CONTROL_PESO_TSPL_3", document_type="CONTROL_PESO",
+                       peso_neto_real_kg="4.900", aporte_desde_control_anterior_kg="1.200")
+    tspl = ScmPrelabelService().generate_tspl({"labels": [_label(payload)]})
+    ink = Image.new("1", (400, 400))
+    pen = ImageDraw.Draw(ink)
+    for line in tspl.splitlines():
+        if line.startswith("BAR "):
+            x, y, w, h = map(int, line[4:].split(","))
+            if x < 464:
+                x -= 24
+                pen.rectangle((x, y, x+w-1, y+h-1), fill=1)
+    # Width and height at 203 dpi for the plant PDF's ID, piece and net weight.
+    for rectangle, expected in [((117,85,390,111), (205,14)),
+                                ((12,130,390,155), (298,19)),
+                                ((207,191,388,233), (130,37))]:
+        field = ink.crop(rectangle)
+        left, top, right, bottom = field.getbbox()
+        assert abs((right - left) - expected[0]) <= 5
+        assert abs((bottom - top) - expected[1]) <= 1
+    assert 1500 < ink.crop((207,191,388,233)).histogram()[1] < 1750
+
+
+def test_e1_activation_reports_missing_arial_faces(monkeypatch, tmp_path):
+    import plant_label_graphics as graphics
+
+    monkeypatch.setattr(graphics, "_font_path", lambda: str(tmp_path / "narrow.ttf"))
+    monkeypatch.setenv("SCM_ARIAL_BOLD", str(tmp_path / "missing.ttf"))
+    with pytest.raises(ValueError, match="Arial, Arial Bold y Arial Narrow Bold"):
+        graphics.check_station_font()
+
+
 @pytest.mark.parametrize("correlativo", ["004", "999", "1000"])
 def test_e1_pre_rows_and_correlativo_stay_inside_their_columns(correlativo):
     payload = _payload(

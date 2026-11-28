@@ -881,8 +881,21 @@ class ScmPrelabelService:
             cls._e1_text(200, 387, title, 18, anchor="middle", font_role="bold", ink="white"),
         ]
 
+    @staticmethod
+    def _e1_weighing_stamp(payload):
+        raw = payload.get("pesada_at")
+        if not isinstance(raw, str) or not raw:
+            return "—"
+        try:
+            instant = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return "—"
+        if instant.tzinfo is None:
+            return "—"
+        return instant.astimezone(_station_timezone("America/Lima")).strftime("%d/%m/%Y - %H:%M")
+
     @classmethod
-    def _e1_weight_svg(cls, payload, kind, printed_at):
+    def _e1_weight_svg(cls, payload, kind):
         values = cls._weight_values(payload)
         is_control = kind == "CONTROL_PESO"
         identity = cls._structured_post_fields(payload) if not is_control and payload.get("identidad_producto") else None
@@ -918,8 +931,8 @@ class ScmPrelabelService:
         if show_units:
             parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14, font_role="regular"), cls._e1_text(384, details[2], f"{values['quantity']} un.", 15, anchor="end", font_role="bold")])
         parts.extend([
-            cls._e1_fit_text(16, 350, payload.get("maquinista") or "", 265, 14, font_role="regular"),
-            cls._e1_text(384, 350, f"Hora: {str(printed_at or payload.get('hora') or '').split()[-1]}", 14, anchor="end", font_role="regular"),
+            cls._e1_fit_text(16, 350, payload.get("maquinista") or "", 225, 14, font_role="regular"),
+            cls._e1_text(384, 350, cls._e1_weighing_stamp(payload), 14, anchor="end", font_role="regular"),
         ])
         parts.extend(cls._e1_footer("MANGA ABIERTA" if is_control else "MANGA CERRADA"))
         parts.append("</svg>")
@@ -929,7 +942,7 @@ class ScmPrelabelService:
     def _e1_svg(cls, payload, kind, printed_at):
         if kind == "PREPESAJE":
             return cls._e1_prelabel_svg(payload, printed_at)
-        return cls._e1_weight_svg(payload, kind, printed_at)
+        return cls._e1_weight_svg(payload, kind)
 
     def _e1_tspl_column(self, x, item, printed_at):
         payload = item["payload"]

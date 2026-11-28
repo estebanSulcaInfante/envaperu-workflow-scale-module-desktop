@@ -53,7 +53,7 @@ def samples():
         "control_type": "AVANCE_KG",
         "peso_neto_real_kg": "4.900",
         "aporte_desde_control_anterior_kg": "1.200",
-        "hora": "10:00",
+        "pesada_at": "2026-11-24T10:00:00-05:00",
     })
 
     closure = common("POSTPESAJE_TSPL_6", "POSTPESAJE")
@@ -63,7 +63,7 @@ def samples():
         "peso_fabricado_teorico_kg": "6.000",
         "unidad_medida": "KG",
         "fuente_cantidad": "PLAN_CONFIRMADO_POR_PESAJE",
-        "hora": "12:00",
+        "pesada_at": "2026-11-24T12:00:00-05:00",
     })
 
     variant = dict(closure)

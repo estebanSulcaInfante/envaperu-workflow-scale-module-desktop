@@ -175,12 +175,13 @@ def test_e1_cierre_variante_catalogo_conserva_snapshot_completo(monkeypatch):
     assert 'x="99" y="184"' in calls[0]
 
 
-def test_e1_cierre_usa_ot_efectiva_y_hora_de_emision(monkeypatch):
+def test_e1_cierre_usa_ot_efectiva_y_fecha_de_pesado(monkeypatch):
     payload = _payload(
         "POSTPESAJE_TSPL_6",
         document_type="POSTPESAJE",
         maquina="OT ORIGINAL NO USAR",
         turno="TURNO ORIGINAL NO USAR",
+        pesada_at="2026-11-23T04:58:10+00:00",
         current_ot={
             "maquina_nombre_snapshot": "HT-380 EFECTIVA",
             "turno": "NOCHE",
@@ -200,8 +201,19 @@ def test_e1_cierre_usa_ot_efectiva_y_hora_de_emision(monkeypatch):
     assert "HT-380 EFECTIVA" in calls[0]
     assert "NOCHE" in calls[0]
     assert "OT ORIGINAL NO USAR" not in calls[0]
-    assert 'Hora: 12:38' in calls[0]
-    assert 'Hora: 24/11/2026 12:38' not in calls[0]
+    assert "22/11/2026 - 23:58" in calls[0]
+    assert "Hora:" not in calls[0]
+    assert "12:38" not in calls[0]
+
+
+@pytest.mark.parametrize("weighed_at", [None, "", "ilegible", "2026-11-24", "2026-11-24T10:00:00"])
+def test_control_sin_instante_de_pesaje_no_toma_fechas_de_otros_eventos(weighed_at):
+    payload = _payload("CONTROL_PESO_TSPL_3", pesada_at=weighed_at, hora="09:34",
+                       generated_at="2026-11-24T17:38:00Z", peso_neto_real_kg="4.900")
+    svg = ScmPrelabelService()._e1_svg(payload, "CONTROL_PESO", "25/11/2026 19:00")
+    fields = [node.text for node in ET.fromstring(svg).iter() if node.tag.endswith("text")]
+    assert "—" in fields
+    assert all(time not in svg for time in ("09:34", "19:00", "17:38", "Hora:"))
 
 
 def test_post6_reprint_is_authorized_without_changing_post5_history(monkeypatch):
@@ -209,6 +221,7 @@ def test_post6_reprint_is_authorized_without_changing_post5_history(monkeypatch)
         "POSTPESAJE_TSPL_6",
         document_type="POSTPESAJE",
         peso_neto_real_kg="6.100",
+        pesada_at="2026-11-23T10:21:49-05:00",
     )
     payload.pop("qr")
     item = {
@@ -227,6 +240,7 @@ def test_post6_reprint_is_authorized_without_changing_post5_history(monkeypatch)
     class Graphics:
         @staticmethod
         def svg_commands(svg, x):
+            assert "23/11/2026 - 10:21" in svg
             return f"BAR {x},0,400,400"
 
         @staticmethod
@@ -285,7 +299,7 @@ def test_e1_long_text_is_measured_and_kept_inside_cells():
     assert piece in post_svg and color in post_svg and variant in post_svg
     assert 'x="99" y="184"' in post_svg
     _assert_measured_width(post_svg, variant, 285)
-    _assert_measured_width(post_svg, post["maquinista"], 265)
+    _assert_measured_width(post_svg, post["maquinista"], 225)
     assert post["of_ot"] not in post_svg
 
 
@@ -293,6 +307,7 @@ def test_e1_typography_assigns_pdf_roles_to_primary_and_detail_text():
     payload = _payload(
         "POSTPESAJE_TSPL_6",
         document_type="POSTPESAJE",
+        pesada_at="2026-11-24T11:49:13-05:00",
         peso_neto_real_kg="6.100",
         pieza="TOLVA MINERO POWER",
         color="VERDE SÓLIDO",
@@ -303,7 +318,7 @@ def test_e1_typography_assigns_pdf_roles_to_primary_and_detail_text():
     assert by_text["6,10 kg"].get("data-font-role") == "bold"
     assert by_text["TOLVA MINERO POWER"].get("data-font-role") == "bold"
     assert by_text["Aporte del último tramo"].get("data-font-role") == "regular"
-    assert by_text["Hora: 12:00"].get("data-font-role") == "regular"
+    assert by_text["24/11/2026 - 11:49"].get("data-font-role") == "regular"
 
 
 def test_e1_graphics_validate_all_three_installed_faces_before_raster(monkeypatch):

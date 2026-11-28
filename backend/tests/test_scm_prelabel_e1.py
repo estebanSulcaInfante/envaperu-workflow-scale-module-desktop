@@ -318,7 +318,9 @@ def test_e1_typography_assigns_pdf_roles_to_primary_and_detail_text():
     assert by_text["6,10 kg"].get("data-font-role") == "bold"
     assert by_text["TOLVA MINERO POWER"].get("data-font-role") == "bold"
     assert by_text["Aporte del último tramo"].get("data-font-role") == "regular"
-    assert by_text["24/11/2026 - 11:49"].get("data-font-role") == "regular"
+    for value in (payload["maquinista"], "24/11/2026 - 11:49"):
+        assert by_text[value].get("data-font-role") == "regular"
+        assert by_text[value].get("font-size") == "16px"
 
 
 def test_e1_graphics_validate_all_three_installed_faces_before_raster(monkeypatch):

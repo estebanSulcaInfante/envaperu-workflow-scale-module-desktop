@@ -931,8 +931,8 @@ class ScmPrelabelService:
         if show_units:
             parts.extend([cls._e1_text(16, details[2], values["quantity_label"], 14, font_role="regular"), cls._e1_text(384, details[2], f"{values['quantity']} un.", 15, anchor="end", font_role="bold")])
         parts.extend([
-            cls._e1_fit_text(16, 350, payload.get("maquinista") or "", 225, 14, font_role="regular"),
-            cls._e1_text(384, 350, cls._e1_weighing_stamp(payload), 14, anchor="end", font_role="regular"),
+            cls._e1_fit_text(16, 350, payload.get("maquinista") or "", 225, 16, font_role="regular"),
+            cls._e1_text(384, 350, cls._e1_weighing_stamp(payload), 16, anchor="end", font_role="regular"),
         ])
         parts.extend(cls._e1_footer("MANGA ABIERTA" if is_control else "MANGA CERRADA"))
         parts.append("</svg>")

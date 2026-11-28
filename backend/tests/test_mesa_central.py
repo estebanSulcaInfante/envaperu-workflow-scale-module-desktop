@@ -218,6 +218,13 @@ def test_reweigh_contract_is_forwarded_with_server_attested_capture(tmp_path):
     assert "captura" in body and body["captura"]["codigo"] == "OF000129-OT563-M004"
     assert "scale_token" not in body
     assert key is not None
+    before = len(station.calls)
+    changed = client.post("/api/mesa/inventario/repesajes", json={
+        "sesion_id": "S2", "codigo": "OF000129-OT563-M004", "zona": "Z1",
+        "bruto": "2.000", "tara": "0.200", "clave": "central-rw-1", "scale_token": capture["token"],
+    })
+    assert changed.status_code == 409
+    assert len(station.calls) == before
 
 
 def test_pending_state_query_is_forwarded_only_on_inventory_state_path(tmp_path):

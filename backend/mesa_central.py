@@ -137,6 +137,8 @@ def _measurement_envelope(db, path, data, key):
             previous_payload = json.loads(previous["contenido"])
             if previous["huella"] == digest:
                 return previous_payload
+            if path != "/receive":
+                raise CentralError("La operación pendiente corresponde a otra medición.", 409)
             if same_intent(previous_payload):
                 # A browser restart can lose the in-memory capture map while
                 # localStorage retains request_id. Validate the fresh token,

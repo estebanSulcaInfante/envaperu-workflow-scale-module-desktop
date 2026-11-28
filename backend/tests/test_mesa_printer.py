@@ -175,7 +175,7 @@ def test_return_label_routes_use_code128_and_allow_missing_qr(tmp_path):
 
     assert preview.status_code == 200
     assert tspl.status_code == 200
-    assert tspl.data.startswith(b"SIZE 109 mm, 50 mm\r\n")
+    assert tspl.data.startswith(b"SIZE 864 dot,382 dot\r\nGAP 45 dot,0 dot\r\n")
     assert b"BAR " in tspl.data
     assert b"TEXT " not in tspl.data
     assert b"REVERSE " not in tspl.data
@@ -208,7 +208,7 @@ def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
 
     assert preview.status_code == 200
     assert tspl.status_code == 200
-    assert tspl.data.startswith(b"SIZE 109 mm, 50 mm\r\n")
+    assert tspl.data.startswith(b"SIZE 864 dot,382 dot\r\nGAP 45 dot,0 dot\r\n")
     assert b"BAR " in tspl.data
     assert b"TEXT " not in tspl.data
     assert b"REVERSE " not in tspl.data

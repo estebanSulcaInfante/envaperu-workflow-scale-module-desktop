@@ -5,7 +5,8 @@ param(
     [string]$Directorio = (Join-Path $env:LOCALAPPDATA 'EnvaPeru\MesaPesajePiloto'),
     [string]$Escritorio = [Environment]::GetFolderPath('DesktopDirectory'),
     [switch]$SinPausa,
-    [switch]$Central
+    [switch]$Central,
+    [switch]$NoBrowser
 )
 $ErrorActionPreference = 'Stop'
 trap {
@@ -53,7 +54,7 @@ if ($Accion -eq 'Instalar') {
     }
     $manifestPath = Join-Path $PSScriptRoot 'paquete.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    $files = @($exeName, 'Mesa.ps1', 'LEEME.txt')
+    $files = @($exeName, 'Mesa.ps1', 'Mesa-SinNavegador.ps1', 'LEEME.txt')
     $tag = (Get-MesaSha $manifestPath).Substring(0,16)
     $target = Join-Path $Directorio "versiones\$tag"
     foreach ($file in $files) {
@@ -87,7 +88,8 @@ if ($Accion -eq 'Instalar') {
 
 if ($Accion -eq 'Configurar') { Set-Conexion; Write-Host 'Conexion guardada. Vuelva a iniciar la mesa.'; return }
 $config = $null
-$runArgs = @('--db', $dbPath, '--open-browser')
+$runArgs = @('--db', $dbPath)
+if (-not $NoBrowser) { $runArgs += '--open-browser' }
 if ($Central) {
     $settings = Get-Content -LiteralPath (Join-Path $Directorio 'central.json') -Raw | ConvertFrom-Json
     if (-not $settings.url -or -not $settings.credencial) { throw 'Falta configurar la cuenta de Estacion 2.' }
@@ -95,7 +97,8 @@ if ($Central) {
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($credential)
     try { $env:MESA_CENTRAL_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-    $runArgs = @('--db', (Join-Path $Directorio 'datos-central\dispositivo.sqlite3'), '--central', $settings.url, '--open-browser')
+    $runArgs = @('--db', (Join-Path $Directorio 'datos-central\dispositivo.sqlite3'), '--central', $settings.url)
+    if (-not $NoBrowser) { $runArgs += '--open-browser' }
 }
 if (Test-Path -LiteralPath $configPath) {
     $config = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json

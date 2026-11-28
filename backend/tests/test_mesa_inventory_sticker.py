@@ -25,7 +25,7 @@ def tspl_bars(tspl):
 
 
 def barcode_bars(tspl, origin):
-    return [bar for bar in tspl_bars(tspl) if bar[0] >= origin and bar[0] < origin + 400 and bar[1] == 272 and bar[3] == 64]
+    return [bar for bar in tspl_bars(tspl) if bar[0] >= origin and bar[0] < origin + 400 and bar[1] == 249 and bar[3] == 64]
 
 
 def text_nodes(svg):
@@ -80,7 +80,7 @@ def test_five_station_variants_use_svg_arial_and_code128(kind, code, title, copi
     assert "QRCODE" not in tspl
     assert "TEXT " not in tspl
     assert "REVERSE " not in tspl
-    assert tspl.startswith("SIZE 109 mm, 50 mm\r\n")
+    assert tspl.startswith("SIZE 864 dot,382 dot\r\nGAP 45 dot,0 dot\r\n")
     assert tspl.count("PRINT 1,1") == 1
     nodes = text_nodes(svg)
     assert all(node.attrib["font-family"].startswith("Arial Narrow") for node in nodes)
@@ -88,7 +88,7 @@ def test_five_station_variants_use_svg_arial_and_code128(kind, code, title, copi
     assert sum(node.text == title for node in nodes) == copies
     assert svg.startswith('<svg xmlns:ns0="http://www.w3.org/2000/svg"') or 'xmlns="http://www.w3.org/2000/svg"' in svg
     for origin in ((24,) if copies == 1 else (24, 464)):
-        assert barcode_bars(tspl, origin) == _code128_b_bars(code, origin, 272, 64)
+        assert barcode_bars(tspl, origin) == _code128_b_bars(code, origin, 249, 64)
 
 
 @pytest.mark.parametrize("kind", ["pesaje", "retorno", "repesaje"])
@@ -105,8 +105,8 @@ def test_net_is_half_up_two_decimals_and_39_dot_arial_narrow(kind):
     assert len(labels) == 2
     assert {int(node.attrib["x"]) for node in values} == {388}
     assert {int(node.attrib["x"]) for node in labels} == {12}
-    assert {int(node.attrib["y"]) for node in values} == {253}
-    assert {int(node.attrib["y"]) for node in labels} == {248}
+    assert {int(node.attrib["y"]) for node in values} == {230}
+    assert {int(node.attrib["y"]) for node in labels} == {225}
 
 
 def test_identity_preview_keeps_the_complete_400_dot_cell():
@@ -114,6 +114,37 @@ def test_identity_preview_keeps_the_complete_400_dot_cell():
     frame = [node for node in svg.iter("{http://www.w3.org/2000/svg}rect") if node.attrib.get("data-role") == "frame"]
     assert min(int(node.attrib["x"]) for node in frame) == 1
     assert max(int(node.attrib["x"]) + int(node.attrib["width"]) - 1 for node in frame) == 398
+
+
+def test_two_up_preview_and_tspl_use_the_approved_te200_medium():
+    svg = render_sticker(UNIT, "pesaje", "50x50", "svg")
+    assert 'viewBox="0 0 864 382"' in svg
+    assert 'width="108mm"' in svg
+    assert 'height="47.75mm"' in svg
+    tspl = render_sticker(UNIT, "pesaje", "50x50", "tspl")
+    assert tspl.startswith("SIZE 864 dot,382 dot\r\nGAP 45 dot,0 dot\r\n")
+
+
+@pytest.mark.parametrize("kind", ["identidad", "pesaje", "retorno", "repesaje"])
+def test_procedural_cells_use_the_approved_398_by_363_dot_exterior(kind):
+    unit = {**UNIT, "codigo": "OF000129-OT563-M004" if kind != "identidad" else "INV-APPROVED"}
+    if kind in {"pesaje", "retorno", "repesaje"}:
+        unit.update(bruto="18.600", tara="0.100", neto="18.500")
+    if kind == "retorno":
+        unit.pop("bruto", None)
+        unit.pop("tara", None)
+    svg = ET.fromstring(render_sticker(unit, kind, "50x50", "svg"))
+    cell = first_cell_svg(ET.tostring(svg, encoding="unicode"))
+    root = ET.fromstring(cell)
+    black = Image.new("1", (400, 400), 1)
+    draw = ImageDraw.Draw(black)
+    for node in root.iter("{http://www.w3.org/2000/svg}rect"):
+        if node.attrib.get("fill") != "black":
+            continue
+        x, y = int(node.attrib["x"]), int(node.attrib["y"])
+        width, height = int(node.attrib["width"]), int(node.attrib["height"])
+        draw.rectangle((x, y, x + width - 1, y + height - 1), fill=0)
+    assert ImageChops.invert(black.convert("L")).getbbox() == (1, 9, 399, 372)
 
 
 @pytest.mark.parametrize(
@@ -180,7 +211,7 @@ def test_footer_is_wall_to_wall_through_bottom_frame_edge_for_all_variants():
     ]
     for kind, unit, origin in samples:
         bars = tspl_bars(render_sticker(unit, kind, "50x50", "tspl"))
-        for y in (360, 389, 390):
+        for y in (341, 370, 371):
             spans = sorted((x, x + width) for x, top, width, height in bars if top <= y < top + height and origin + 1 <= x < origin + 399)
             merged = []
             for left, right in spans:

@@ -22,10 +22,10 @@ $entry = Join-Path $module 'backend\run_mesa_pilot.py'
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo construir MesaPesaje.exe.' }
 $dist = Join-Path $work 'dist'
 $files = [ordered]@{}
-foreach ($name in @('Instalar Mesa.cmd', 'Mesa.ps1', 'LEEME.txt')) {
+foreach ($name in @('Instalar Mesa.cmd', 'Mesa.ps1', 'Mesa-SinNavegador.ps1', 'LEEME.txt')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $dist
 }
-foreach ($name in @('MesaPesaje.exe', 'Mesa.ps1', 'LEEME.txt')) {
+foreach ($name in @('MesaPesaje.exe', 'Mesa.ps1', 'Mesa-SinNavegador.ps1', 'LEEME.txt')) {
     $files[$name] = (Get-FileHash -LiteralPath (Join-Path $dist $name)).Hash
 }
 $files | ConvertTo-Json | Set-Content -Encoding ASCII -LiteralPath (Join-Path $dist 'paquete.json')

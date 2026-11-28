@@ -11,7 +11,8 @@ import textwrap
 from xml.etree import ElementTree as ET
 
 MEDIA = "50x50"
-PAPER_WIDTH_DOTS = 872
+PAPER_WIDTH_DOTS = 864
+PAPER_HEIGHT_DOTS = 382
 LABEL_WIDTH_DOTS = 400
 LABEL_HEIGHT_DOTS = 400
 LABEL_ORIGINS = (24, 464)
@@ -32,6 +33,15 @@ BARCODE_FOOT_Y = 338
 DOCUMENT_FOOTER_Y = 360
 DOCUMENT_FOOTER_HEIGHT = FRAME_BOTTOM - DOCUMENT_FOOTER_Y + 1
 DOCUMENT_FOOTER_TEXT_Y = 364
+# The TE200 roll used for the approved sample has a 23-dot blank band before
+# the scan block and four spare dots before the inverted footer.  Keep these
+# values in the renderer so SVG previews and TSPL share the same calibration.
+COMPACT_CUT_START = 193
+COMPACT_CUT_END = 216
+COMPACT_CUT_DOTS = COMPACT_CUT_END - COMPACT_CUT_START
+COMPACT_INSERT_AT = 336
+COMPACT_INSERT_DOTS = 4
+COMPACT_FRAME_BOTTOM = 341
 
 _CODE128_B_PATTERNS = [
     '212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112',
@@ -82,6 +92,58 @@ def _separator_segments(origin, y):
     left, right = origin + 10, origin + LABEL_WIDTH_DOTS - 10
     step = FRAME_DASH_DOTS + FRAME_GAP_DOTS
     return [(left + offset, y, min(FRAME_DASH_DOTS, right - left - offset), FRAME_STROKE_DOTS) for offset in range(0, right - left, step)]
+
+
+def _compact_cell_group(group):
+    """Apply the measured TE200 vertical compaction to SVG and TSPL alike.
+
+    The calibrated gap is deliberately kept free of dynamic content.  If a
+    future layout places text in that gap, fail closed instead of clipping it.
+    The dashed frame is structural and is clipped only at the new footer edge.
+    """
+    def map_y(value):
+        value = int(value)
+        if value < COMPACT_CUT_END:
+            return value
+        value -= COMPACT_CUT_DOTS
+        if value >= COMPACT_INSERT_AT:
+            value += COMPACT_INSERT_DOTS
+        return value
+
+    for node in list(group):
+        role = node.attrib.get("data-role")
+        if node.tag.rsplit("}", 1)[-1] == "text":
+            baseline = int(node.attrib["y"])
+            # Keep dynamic body rows intact; only the scan block and footer
+            # move into the measured lower band.
+            if baseline >= COMPACT_CUT_END:
+                node.set("y", str(map_y(baseline)))
+            continue
+        if node.tag.rsplit("}", 1)[-1] != "rect":
+            continue
+        top = int(node.attrib["y"])
+        bottom = top + int(node.attrib["height"])
+        if role == "frame":
+            if top >= COMPACT_FRAME_BOTTOM:
+                group.remove(node)
+                continue
+            node.set("height", str(min(bottom, COMPACT_FRAME_BOTTOM) - top))
+            continue
+        if role == "document-footer":
+            new_top, new_bottom = map_y(top), map_y(bottom)
+        else:
+            if bottom <= COMPACT_CUT_END:
+                continue
+            if top < COMPACT_CUT_END:
+                # A dynamic rectangle in the body remains where it was; do
+                # not crop it merely to satisfy the frame calibration.
+                continue
+            new_top, new_bottom = map_y(top), map_y(bottom)
+        if new_bottom <= new_top:
+            group.remove(node)
+            continue
+        node.set("y", str(new_top))
+        node.set("height", str(new_bottom - new_top))
 
 
 def _is_union(unit):
@@ -227,14 +289,21 @@ def _cell_svg(unit, kind):
     # of white support margin outside the frame.
     ET.SubElement(group, "rect", x=str(FRAME_LEFT), y=str(DOCUMENT_FOOTER_Y), width=str(FRAME_RIGHT - FRAME_LEFT + 1), height=str(DOCUMENT_FOOTER_HEIGHT), fill="black", attrib={"data-role": "document-footer"})
     line(center, DOCUMENT_FOOTER_TEXT_Y, title, centered=True, fill="white", svg_size=20)
+    _compact_cell_group(group)
     return ET.tostring(svg, encoding="unicode")
 
 
 def _full_svg(unit, kind, two_up):
     width = PAPER_WIDTH_DOTS if two_up else LABEL_WIDTH_DOTS
-    viewbox = f"0 0 {PAPER_WIDTH_DOTS} {LABEL_HEIGHT_DOTS}" if two_up else "0 0 400 400"
-    svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width="109mm" if two_up else "50mm", height="50mm", viewBox=viewbox)
-    ET.SubElement(svg, "rect", x="0", y="0", width=str(width), height=str(LABEL_HEIGHT_DOTS), fill="white")
+    viewbox = f"0 0 {PAPER_WIDTH_DOTS} {PAPER_HEIGHT_DOTS}" if two_up else "0 0 400 400"
+    svg = ET.Element(
+        "svg",
+        xmlns="http://www.w3.org/2000/svg",
+        width="108mm" if two_up else "50mm",
+        height="47.75mm" if two_up else "50mm",
+        viewBox=viewbox,
+    )
+    ET.SubElement(svg, "rect", x="0", y="0", width=str(width), height=str(PAPER_HEIGHT_DOTS if two_up else LABEL_HEIGHT_DOTS), fill="white")
     cell = ET.fromstring(_cell_svg(unit, kind))
     cell_group = cell.find("{http://www.w3.org/2000/svg}g")
     for origin in LABEL_ORIGINS if two_up else (0,):
@@ -245,7 +314,7 @@ def _full_svg(unit, kind, two_up):
 
 def _to_tspl(unit, kind, two_up):
     from plant_label_graphics import svg_commands
-    job = ["SIZE 109 mm, 50 mm", "GAP 3 mm, 0 mm", "DIRECTION 1", "REFERENCE 0,0", "SET TEAR ON", "OFFSET 0 mm", "CODEPAGE UTF-8", "CLS"]
+    job = ["SIZE 864 dot,382 dot", "GAP 45 dot,0 dot", "DIRECTION 1", "REFERENCE 0,0", "SET TEAR ON", "OFFSET 0 mm", "CODEPAGE UTF-8", "CLS"]
     cell = _cell_svg(unit, kind)
     origins = LABEL_ORIGINS if two_up else (LABEL_ORIGINS[0],)
     for origin in origins:

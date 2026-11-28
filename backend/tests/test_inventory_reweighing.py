@@ -285,7 +285,7 @@ def test_reweigh_sticker_has_code128_and_generic_code_route_cannot_forge_it(clie
         "neto": "8.000",
     }
     tspl = render_sticker(unit, "repesaje", "50x50", "tspl")
-    assert 'BAR 102,272,2,64' in tspl
+    assert 'BAR 102,249,2,64' in tspl
     assert "TEXT " not in tspl
     assert "REVERSE " not in tspl
     assert "QRCODE" not in tspl

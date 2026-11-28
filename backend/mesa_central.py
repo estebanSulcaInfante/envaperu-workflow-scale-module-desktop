@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from flask import jsonify, request
 
 from mesa_logging import get_correlation_id
-from mesa_scale import ScaleCaptureError, validate_capture
+from mesa_scale import ScaleCaptureError, consume_capture, validate_capture
 
 
 class CentralError(Exception):
@@ -144,7 +144,17 @@ def _measurement_envelope(db, path, data, key):
                 # localStorage retains request_id. Validate the fresh token,
                 # then resend the exact frozen envelope; never replace its
                 # attested capture or create a second Central operation.
+                reserved = conn.execute("SELECT clave, huella FROM mesa_relectura_retorno WHERE token=?", (token,)).fetchone()
+                if reserved is not None:
+                    if reserved["clave"] != str(key) or reserved["huella"] != digest:
+                        raise CentralError("La lectura ya pertenece a otra operación.", 409)
+                    return previous_payload
+                if conn.execute("SELECT 1 FROM mesa_envio_pesaje WHERE token=?", (token,)).fetchone():
+                    raise CentralError("La lectura ya pertenece a otra operación.", 409)
                 validate_new_capture(conn)
+                consume_capture(conn, token)
+                conn.execute("INSERT INTO mesa_relectura_retorno (token, clave, huella) VALUES (?,?,?)",
+                             (token, str(key), digest))
                 return previous_payload
             if field(previous_payload, "code", "codigo") == field(data, "code", "codigo") and field(previous_payload, "request_id") == field(data, "request_id"):
                 raise CentralError(
@@ -223,6 +233,8 @@ def bind_central(app, central):
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("CREATE TABLE IF NOT EXISTS mesa_envio_pesaje "
                      "(clave TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, huella TEXT NOT NULL, contenido TEXT NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS mesa_relectura_retorno "
+                     "(token TEXT PRIMARY KEY, clave TEXT NOT NULL, huella TEXT NOT NULL)")
 
     @app.errorhandler(CentralError)
     def central_error(exc):

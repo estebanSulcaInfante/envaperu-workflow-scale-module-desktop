@@ -126,6 +126,11 @@ def test_restart_reuses_original_envelope_when_same_request_and_weight_get_new_t
     assert second_capture["token"] != first_capture["token"]
     assert central.calls[1][2]["captura"]["token"] == first_capture["token"]
     assert central.calls[1][2]["captura"]["kg"] == "5.80"
+    retry = {**payload, "scale_token": second_capture["token"]}
+    assert second_client.post("/api/mesa/receive", json=retry).status_code == 201
+    before = len(central.calls)
+    assert second_client.post("/api/mesa/receive", json={**retry, "request_id": "otro-retiro"}).status_code == 409
+    assert len(central.calls) == before
 
 
 def test_frozen_envelope_weight_change_returns_explicit_conflict(tmp_path):

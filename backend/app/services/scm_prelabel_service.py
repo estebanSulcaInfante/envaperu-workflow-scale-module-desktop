@@ -895,10 +895,10 @@ class ScmPrelabelService:
         parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">']
         parts.extend(cls._e1_header(payload))
         product_bottom = 193 if variant else 189
-        color_baseline = 165 if variant else 182
+        color_baseline = 168 if variant else 182
         parts.extend([cls._e1_line(7, product_bottom, 393, product_bottom),
                       cls._e1_line(7, net_rule, 393, net_rule), cls._e1_line(7, 322, 393, 322),
-                      cls._e1_text(16, 124 if variant else 127, "PIEZA", 14, font_role="bold"), cls._e1_fit_text(16, 143 if variant else 153, piece, 377, 21 if variant else 26, font_role="bold"),
+                      cls._e1_text(16, 126 if variant else 127, "PIEZA", 12 if variant else 14, font_role="bold"), cls._e1_fit_text(16, 145 if variant else 153, piece, 377, 21 if variant else 26, font_role="bold"),
                       cls._e1_text(16, color_baseline, "COLOR", 14, font_role="bold"), cls._e1_fit_text(83, color_baseline, color, 301, 20 if variant else 25, font_role="bold"),
                       cls._e1_text(16, net_label_y, net_label, 17, font_role="bold"), cls._e1_fit_text(384, net_value_y, f"{cls._e1_kg(values['net'])} kg", 205, 40, anchor="end", font_role="bold"),
                       cls._e1_text(16, details[0], contribution_label, 14, font_role="regular"), cls._e1_text(384, details[0], contribution_text, 16, anchor="end", font_role="bold")])

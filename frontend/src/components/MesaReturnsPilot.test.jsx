@@ -221,6 +221,78 @@ describe('MesaReturnsPilot', () => {
     expect(captures[0][1].headers['Idempotency-Key']).not.toBe(captures[1][1].headers['Idempotency-Key']);
   }, 10000);
 
+  it('rota la clave si una nueva lectura debe reemplazar un sobre rechazado', async () => {
+    let captureCalls = 0;
+    let receiveCalls = 0;
+    const fetcher = vi.fn((url, options) => {
+      if (url === '/api/mesa/balanza') {
+        return answer({ modo: 'accura', disponible: true, base: 'NT', kg: receiveCalls ? '3.000' : '2.000', kg_en_vivo: receiveCalls ? '3.000' : '2.000', estable: true, mensaje: 'ST' });
+      }
+      if (url === '/api/mesa/state') return answer({ units, receipts: [] });
+      if (url === '/api/mesa/balanza/capturas') {
+        captureCalls += 1;
+        return answer({ kg: captureCalls === 1 ? '2.000' : '3.000', scale_token: `frozen-${captureCalls}` });
+      }
+      if (url === '/api/mesa/receive') {
+        receiveCalls += 1;
+        return receiveCalls === 1
+          ? answer({ error: 'Recepción deshabilitada por puesta en marcha cerrada' }, 409)
+          : answer({ code: units[0].code, net_kg: '3.000', created_at: '2026-11-23T15:06:00Z' });
+      }
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<MesaReturnsPilot />);
+    await screen.findByText('2,0');
+    scanCode('Escanear manga a recibir', units[0].code);
+    fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
+    await screen.findByText(/Recepción deshabilitada por puesta en marcha cerrada/);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1200)); });
+    await screen.findByText('3,0');
+    fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
+    await screen.findByText(/3.000 kg netos registrados/);
+
+    const receives = fetcher.mock.calls.filter(([url]) => url === '/api/mesa/receive');
+    expect(receives).toHaveLength(2);
+    expect(JSON.parse(receives[0][1].body).request_id).not.toBe(JSON.parse(receives[1][1].body).request_id);
+    expect(JSON.parse(receives[1][1].body)).toMatchObject({ net_kg: '3.000', scale_token: 'frozen-2' });
+  }, 10000);
+
+  it('trata un timeout de receive como ambiguo y conserva clave/captura aunque cambie el visor', async () => {
+    let receiveCalls = 0;
+    const fetcher = vi.fn((url) => {
+      if (url === '/api/mesa/balanza') {
+        return answer({ modo: 'accura', disponible: true, base: 'NT', kg: receiveCalls ? '9.000' : '3.125', kg_en_vivo: receiveCalls ? '9.000' : '3.125', estable: true, mensaje: 'ST' });
+      }
+      if (url === '/api/mesa/state') return answer({ units, receipts: [] });
+      if (url === '/api/mesa/balanza/capturas') return answer({ kg: '3.125', scale_token: 'timeout-capture' });
+      if (url === '/api/mesa/receive') {
+        receiveCalls += 1;
+        return receiveCalls === 1
+          ? Promise.reject(Object.assign(new Error('timed out'), { name: 'AbortError' }))
+          : answer({ code: units[0].code, net_kg: '3.125', created_at: '2026-11-23T15:07:00Z' });
+      }
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<MesaReturnsPilot />);
+    await screen.findByText('3,125');
+    scanCode('Escanear manga a recibir', units[0].code);
+    fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
+    await screen.findByText(/No pudimos verificar el ingreso/);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1200)); });
+    await screen.findByText('9,0');
+    fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
+    await screen.findByText(/3.125 kg netos registrados/);
+
+    const captures = fetcher.mock.calls.filter(([url]) => url === '/api/mesa/balanza/capturas');
+    const receives = fetcher.mock.calls.filter(([url]) => url === '/api/mesa/receive');
+    expect(captures).toHaveLength(1);
+    expect(JSON.parse(receives[0][1].body)).toEqual(JSON.parse(receives[1][1].body));
+  }, 12000);
+
   it('no recupera un comprobante histórico y liga la nueva pesada al ciclo actual', async () => {
     let stateCalls = 0;
     let captureCalls = 0;
@@ -243,7 +315,7 @@ describe('MesaReturnsPilot', () => {
       if (url === '/api/mesa/receive') {
         receiveCalls += 1;
         return receiveCalls === 1
-          ? answer({ error: 'La unidad cambió de ciclo' }, 409)
+          ? answer({ error: 'La unidad cambió de ciclo', cycle_id: 'ciclo-2' }, 409)
           : answer({ code: cycleTwo.code, net_kg: '2.000', created_at: '2026-11-23T15:04:00Z' });
       }
       return answer({ error: 'ruta no esperada' }, 404);
@@ -264,6 +336,128 @@ describe('MesaReturnsPilot', () => {
     const receives = fetcher.mock.calls.filter(([url]) => url === '/api/mesa/receive');
     expect(JSON.parse(receives[0][1].body).request_id).not.toBe(JSON.parse(receives[1][1].body).request_id);
   }, 10000);
+
+  it('recupera por request_id cuando state omite units y el ciclo del recibo es ordinal', async () => {
+    let stateCalls = 0;
+    let requestId;
+    const current = { ...units[0], cycle_id: 'cycle-uuid-current' };
+    const fetcher = vi.fn((url, options) => {
+      if (url === '/api/mesa/state') {
+        stateCalls += 1;
+        return stateCalls === 1
+          ? answer({ units: [current], receipts: [] })
+          : answer({ units: [], receipts: requestId ? [{ code: current.code, cycle_id: 7, operation_id: '6b5e0e7d-4e52-5d1d-8a4c-9f4d5a6e7b80', request_id: requestId, net_kg: '5.800', created_at: '2026-11-28T21:45:00Z' }] : [] });
+      }
+      if (url === '/api/mesa/receive') {
+        requestId = JSON.parse(options.body).request_id;
+        return answer({ error: 'La unidad cambió de ciclo', cycle_id: 'cycle-uuid-other' }, 409);
+      }
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual');
+    scanCode('Escanear manga a recibir', current.code);
+    fireEvent.change(screen.getByLabelText('Peso NETO manual'), { target: { value: '5,800' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
+
+    await screen.findByText('Esta manga ya tiene una recepción registrada.');
+    expect(stateCalls).toBe(2);
+    expect(screen.getByText(/5.800 kg netos registrados/)).toBeTruthy();
+  });
+
+  it('expone el rechazo central en el formulario sin esperar state ni borrar identidad o peso', async () => {
+    let stateCalls = 0;
+    let resolveLateState;
+    const fetcher = vi.fn((url) => {
+      if (url === '/api/mesa/state') {
+        stateCalls += 1;
+        return stateCalls === 1
+          ? answer({ units, receipts: [] })
+          : new Promise((resolve) => { resolveLateState = resolve; });
+      }
+      if (url === '/api/mesa/receive') {
+        return answer({ error: 'El retorno supera el saldo disponible', code: 'RETURN_EXCEEDS' }, 409);
+      }
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual');
+    scanCode('Escanear manga a recibir', units[0].code);
+    const weight = screen.getByLabelText('Peso NETO manual');
+    fireEvent.change(weight, { target: { value: '5,800' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
+
+    await screen.findByText('El retorno supera el saldo disponible');
+    expect(stateCalls).toBe(2);
+    expect(screen.getByRole('region', { name: 'Manga escaneada' })).toBeTruthy();
+    expect(weight.value).toBe('5,800');
+    expect(resolveLateState).toBeTruthy();
+  });
+
+  it('muestra el comprobante de éxito sin bloquearlo por una recarga lenta del estado', async () => {
+    let stateCalls = 0;
+    const fetcher = vi.fn((url) => {
+      if (url === '/api/mesa/state') {
+        stateCalls += 1;
+        return stateCalls === 1
+          ? answer({ units, receipts: [] })
+          : new Promise(() => {});
+      }
+      if (url === '/api/mesa/receive') {
+        return answer({ code: units[0].code, net_kg: '5.800', created_at: '2026-11-28T21:43:19Z' });
+      }
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual');
+    scanCode('Escanear manga a recibir', units[0].code);
+    fireEvent.change(screen.getByLabelText('Peso NETO manual'), { target: { value: '5,800' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
+
+    await screen.findByText(/5.800 kg netos registrados/);
+    expect(stateCalls).toBe(2);
+  }, 10000);
+
+  it('muestra la causa y bloquea captura cuando retornos_habilitados es falso', async () => {
+    const reason = 'La puesta en marcha de retornos sigue cerrada.';
+    stubFetch(() => answer({ units, receipts: [], retornos_habilitados: false, retornos_mensaje: reason }));
+    render(<MesaReturnsPilot />);
+    await screen.findByText(reason);
+    scanCode('Escanear manga a recibir', units[0].code);
+    expect(screen.getByRole('button', { name: 'Pesar y recibir' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('tab', { name: 'Unión de mangas' }));
+    const unionScan = screen.getByLabelText('Escanear manga de origen');
+    for (const code of [units[0].code, units[1].code]) {
+      fireEvent.change(unionScan, { target: { value: code } });
+      fireEvent.submit(unionScan.closest('form'));
+    }
+    expect(screen.getByRole('button', { name: 'Crear identidad de unión' }).disabled).toBe(true);
+  });
+
+  it('reabre un ingreso desde state sin units por código o QR sin crear otro movimiento', async () => {
+    const labelId = '00000000-0000-4000-8000-000000000777';
+    const receipt = {
+      code: units[0].code,
+      aliases: [JSON.stringify({ v: 1, label_id: labelId })],
+      net_kg: '5.800',
+      created_at: '2026-11-28T21:46:00Z',
+    };
+    const fetcher = vi.fn((url) => {
+      if (url === '/api/mesa/state') return answer({ units: [], receipts: [receipt] });
+      return answer({ error: 'no debe crear otro ingreso' }, 500);
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual');
+    scanCode('Escanear manga a recibir', units[0].code);
+    await screen.findByText(/5.800 kg netos registrados/);
+    scanCode('Escanear manga a recibir', receipt.aliases[0]);
+    await screen.findByText(/5.800 kg netos registrados/);
+    expect(fetcher.mock.calls.some(([url]) => url === '/api/mesa/receive')).toBe(false);
+  });
 
   it('reintenta un receive ambiguo con la misma captura, kg y request_id sin recapturar', async () => {
     let receiveCalls = 0;
@@ -366,17 +560,15 @@ describe('MesaReturnsPilot', () => {
     await screen.findByText(/2.420 kg netos registrados/);
     expect(screen.getByRole('button', {name:'Ingreso ya registrado'}).disabled).toBe(true);
   });
-  it('separa los controles del piloto y muestra la fecha y el turno de la OT', async () => {
+  it('conserva escaneo principal y muestra la fecha y el turno de la OT', async () => {
     const unit = { ...units[0], ot_date: '2026-11-17', ot_shift: 'NOCHE' };
     stubFetch(vi.fn(() => answer({ units: [unit], receipts: [] })));
-    const { rerender } = render(<MesaReturnsPilot />);
+    render(<MesaReturnsPilot />);
     await screen.findByText('Balanza manual');
     expect(screen.queryByText(/Pruebas sin lector/)).toBeNull();
-    rerender(<MesaReturnsPilot showExamples />);
-    const toggle = screen.getByText(/Pruebas sin lector/);
-    expect(toggle.closest('details').open).toBe(false);
-    fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: 'Cargar código' }));
+    const scan = screen.getByLabelText('Escanear manga a recibir');
+    fireEvent.change(scan, { target: { value: unit.code } });
+    fireEvent.submit(scan.closest('form'));
     const identity = screen.getByRole('region', { name: 'Manga escaneada' });
     expect(identity.textContent).toContain('17/11/2026 · Noche');
     expect(identity.textContent).not.toContain('LOTE-A');
@@ -481,7 +673,7 @@ describe('MesaReturnsPilot', () => {
     fireEvent.submit(screen.getByLabelText('Escanear manga a recibir').closest('form'));
     fireEvent.change(screen.getByLabelText('Peso NETO manual'), { target: { value: '2,125' } });
     fireEvent.click(screen.getByRole('button', { name: 'Pesar y recibir' }));
-    await screen.findByText(/La manga ya no está disponible para este ingreso/i);
+    await screen.findByText('La etiqueta PREPESAJE ya no está vigente para esta manga.');
     const receive = fetcher.mock.calls.find(([url]) => url === '/api/mesa/receive');
     expect(JSON.parse(receive[1].body)).toMatchObject({ code: labeledUnit.code, label_id: labelId });
     expect(fetcher.mock.calls.filter(([url]) => url === '/api/mesa/receive')).toHaveLength(1);
@@ -758,14 +950,26 @@ describe('MesaReturnsPilot', () => {
       return stateCalls === 1 ? Promise.reject(new TypeError('fetch failed')) : answer({ units, receipts: [] });
     });
     stubFetch(fetcher);
-    render(<MesaReturnsPilot showExamples />);
+    render(<MesaReturnsPilot />);
     await screen.findByText('No se pudo cargar el estado de mangas. Revise la conexión y vuelva a intentar.');
     expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
     expect(screen.queryByText(units[0].code)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await screen.findByText('Balanza manual');
-    expect(screen.getByText(units[0].code)).toBeTruthy();
+    scanCode('Escanear manga a recibir', units[0].code);
+    expect(screen.getByRole('region', { name: 'Manga escaneada' }).textContent).toContain(units[0].code);
   });
+
+  it('tolera la carga real de state de 5.3 segundos sin caducar el arranque', async () => {
+    const fetcher = vi.fn((url) => {
+      if (url !== '/api/mesa/state') return answer({ error: 'ruta no esperada' }, 404);
+      return new Promise((resolve) => window.setTimeout(() => resolve(answer({ units, receipts: [] })), 5300));
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual', {}, { timeout: 8000 });
+    expect(screen.queryByText('No se pudo cargar el estado de mangas. Revise la conexión y vuelva a intentar.')).toBeNull();
+  }, 12000);
 
   it('captura Accura NT bajo demanda y conserva scale_token en el retorno', async () => {
     const fetcher = vi.fn((url) => {
@@ -803,7 +1007,79 @@ describe('MesaReturnsPilot', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Imprimir 2 copias' })[0]);
     await screen.findByText(/2 copias enviadas/);
     const printCall = fetcher.mock.calls.find(([url]) => url.endsWith('/retornos/etiquetas/OFDEMO-OT101-M001/print'));
-    expect(JSON.parse(printCall[1].body)).toEqual({ printer_name: 'TSC-ESTACION-2' });
+    expect(JSON.parse(printCall[1].body)).toEqual({ printer_name: 'TSC-ESTACION-2', expected_kind: 'retorno' });
     expect(fetcher.mock.calls.some(([url]) => url === '/api/mesa/receive')).toBe(false);
+  });
+
+  it('imprime automáticamente 2-up tras confirmar y un doble toque no duplica el ingreso ni el trabajo', async () => {
+    const fetcher = vi.fn((url) => {
+      if (url === '/api/mesa/state') return answer({ units, receipts: [] });
+      if (url === '/api/mesa/printer/status') return answer({ available: ['TSC TE200 (TSPL)'], configured: null, connected: false });
+      if (url.endsWith('/retornos/etiquetas/OFDEMO-OT101-M001/print')) return answer({ status: 'QUEUED', printer_name: 'TSC TE200 (TSPL)', copies: 2 });
+      if (url === '/api/mesa/receive') return answer({ code: units[0].code, net_kg: '5.800', created_at: '2026-11-28T21:43:19Z' });
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual');
+    scanCode('Escanear manga a recibir', units[0].code);
+    fireEvent.change(screen.getByLabelText('Peso NETO manual'), { target: { value: '5,800' } });
+    const receiveButton = screen.getByRole('button', { name: 'Pesar y recibir' });
+    fireEvent.click(receiveButton);
+    fireEvent.click(receiveButton);
+
+    await screen.findByText(/2 copias enviadas a la cola Windows TSC TE200/);
+    expect(fetcher.mock.calls.filter(([url]) => url === '/api/mesa/receive')).toHaveLength(1);
+    const printCall = fetcher.mock.calls.find(([url]) => url.endsWith('/retornos/etiquetas/OFDEMO-OT101-M001/print'));
+    expect(JSON.parse(printCall[1].body)).toMatchObject({
+      printer_name: 'TSC TE200 (TSPL)',
+      expected_kind: 'retorno',
+    });
+  });
+
+  it('solo permite reimprimir el ciclo más reciente y envía su operation_id', async () => {
+    const oldReceipt = { code: units[0].code, operation_id: 'op-A', net_kg: '2.100', created_at: '2026-11-27T12:00:00Z' };
+    const currentReceipt = { code: units[0].code, operation_id: 'op-B', net_kg: '5.800', created_at: '2026-11-28T12:00:00Z' };
+    const fetcher = vi.fn((url) => {
+      if (url === '/api/mesa/state') return answer({ units: [], receipts: [oldReceipt, currentReceipt] });
+      if (url === '/api/mesa/printer/status') return answer({ available: ['TSC TE200 (TSPL)'], configured: null });
+      if (url.endsWith('/retornos/etiquetas/OFDEMO-OT101-M001/print')) return answer({ status: 'QUEUED', printer_name: 'TSC TE200 (TSPL)', copies: 2 });
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual');
+    fireEvent.click(screen.getByText('Ingresos confirmados (2)'));
+    await screen.findByText(/Comprobante histórico de un ciclo anterior/);
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar impresora Windows' }));
+    fireEvent.change(await screen.findByLabelText('Cola Windows'), { target: { value: 'TSC TE200 (TSPL)' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir 2 copias' }));
+    await screen.findByText(/2 copias enviadas/);
+    const printCall = fetcher.mock.calls.find(([url]) => url.endsWith('/retornos/etiquetas/OFDEMO-OT101-M001/print'));
+    expect(JSON.parse(printCall[1].body)).toMatchObject({ expected_operation_id: 'op-B' });
+  });
+
+  it('imprime una identidad de unión una vez al crearla y no la reimprime al reabrirla', async () => {
+    const fetcher = vi.fn((url) => {
+      if (url === '/api/mesa/state') return answer({ units, receipts: [] });
+      if (url === '/api/mesa/unions') return answer({ code: 'UNION-PRINT-001' });
+      if (url === '/api/mesa/printer/status') return answer({ available: ['TSC TE200 (TSPL)'], configured: null, connected: false });
+      if (url.endsWith('/retornos/etiquetas/UNION-PRINT-001/print')) return answer({ status: 'QUEUED', printer_name: 'TSC TE200 (TSPL)', copies: 1 });
+      return answer({ error: 'ruta no esperada' }, 404);
+    });
+    stubFetch(fetcher);
+    render(<MesaReturnsPilot />);
+    await screen.findByText('Balanza manual');
+    fireEvent.click(screen.getByRole('tab', { name: 'Unión de mangas' }));
+    const scan = screen.getByLabelText('Escanear manga de origen');
+    for (const code of [units[0].code, units[1].code]) {
+      fireEvent.change(scan, { target: { value: code } });
+      fireEvent.submit(scan.closest('form'));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Crear identidad de unión' }));
+    await screen.findByText(/1 copia enviada a la cola Windows TSC TE200/);
+    const printCalls = fetcher.mock.calls.filter(([url]) => url.endsWith('/retornos/etiquetas/UNION-PRINT-001/print'));
+    expect(printCalls).toHaveLength(1);
+    expect(JSON.parse(printCalls[0][1].body)).toMatchObject({ expected_kind: 'identidad' });
   });
 });

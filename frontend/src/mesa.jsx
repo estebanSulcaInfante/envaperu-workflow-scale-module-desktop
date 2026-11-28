@@ -21,7 +21,7 @@ function MesaPilot() {
         <a href="/" aria-current={pathname === '/' ? 'page' : undefined}>Retornos de Armado</a>
         <a href="/inventario/mesa" aria-current={view === 'mesa' ? 'page' : undefined}>Inventario de mesa</a>
       </nav>}
-      {view ? <MesaInventory initialView={view} /> : <MesaReturnsPilot showExamples />}
+      {view ? <MesaInventory initialView={view} /> : <MesaReturnsPilot />}
     </div>
   );
 }

@@ -251,11 +251,13 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
             "SELECT code, label_id, piece, color, lot, status, origins_json FROM units ORDER BY code"
         ).fetchall()
         receipts = connection.execute(
-            "SELECT code, net_kg, created_at FROM receipts ORDER BY created_at, code"
+            "SELECT code, net_kg, created_at, request_id, request_id AS operation_id "
+            "FROM receipts ORDER BY created_at, code"
         ).fetchall()
         return jsonify(
             units=[_row_to_unit(unit) for unit in units],
             receipts=[dict(receipt) for receipt in receipts],
+            retornos_habilitados=True,
         )
 
     @app.get("/api/mesa/balanza")
@@ -391,7 +393,8 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
                 if same_intent:
                     connection.commit()
                     return jsonify(
-                        code=previous["code"], net_kg=previous["net_kg"], created_at=previous["created_at"]
+                        code=previous["code"], net_kg=previous["net_kg"], created_at=previous["created_at"],
+                        request_id=request_id, operation_id=request_id,
                     ), 200
                 raise MesaPilotError("request_id ya fue usado con otra intención de captura", 409)
 
@@ -438,7 +441,7 @@ def create_app(db_path=None, scale_reader=None, log_dir=None, central=None) -> F
             if reader is not None:
                 consume_capture(connection, scale_token.strip())
             connection.commit()
-            return jsonify(code=code, net_kg=net_kg, created_at=created_at), 201
+            return jsonify(code=code, net_kg=net_kg, created_at=created_at, request_id=request_id, operation_id=request_id), 201
         except Exception:
             connection.rollback()
             raise

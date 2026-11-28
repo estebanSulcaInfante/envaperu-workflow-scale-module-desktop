@@ -14,6 +14,12 @@ const PENDING_KEY = 'mesa-returns-pilot.pending-union';
 const MODE_KEY = 'mesa-returns-pilot.mode';
 const REQUEST_KEY = 'mesa-returns-pilot.receive-request-ids';
 const ORIGINS_KEY = 'mesa-returns-pilot.receipt-origins';
+const REQUEST_TIMEOUTS = {
+  // The real station may return the full 884-manga state in 5–12 seconds.
+  // Keep this above Central's request budget while still bounding a dead edge.
+  state: 30000,
+  default: 8000,
+};
 const receiptFormatter = new Intl.DateTimeFormat('es-PE', {
   timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short',
 });
@@ -31,7 +37,10 @@ const getRequestId = () => {
 const readPending = () => {
   try {
     const value = window.localStorage.getItem(PENDING_KEY);
-    return value ? JSON.parse(value) : null;
+    const pending = value ? JSON.parse(value) : null;
+    // A persisted draft is recoverable, but reopening the station must never
+    // replay an emission that was intended only for the live confirmation.
+    return pending ? { ...pending, autoPrint: false } : null;
   } catch {
     return null;
   }
@@ -105,17 +114,28 @@ const weightValue = (value) => {
 
 async function request(url, body) {
   let response;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeout = window.setTimeout(
+    () => controller?.abort(),
+    url === STATE_URL ? REQUEST_TIMEOUTS.state : REQUEST_TIMEOUTS.default,
+  );
   try {
     response = await fetch(url, {
       method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      ...(controller ? { signal: controller.signal } : {}),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch (cause) {
-    const error = new Error('No se pudo conectar con la estación.');
-    error.kind = 'network';
+    const timedOut = cause?.name === 'AbortError';
+    const error = new Error(timedOut
+      ? 'La estación tardó demasiado en responder. Conserva la operación y vuelve a intentarlo.'
+      : 'No se pudo conectar con la estación.');
+    error.kind = timedOut ? 'timeout' : 'network';
     error.cause = cause;
     throw error;
+  } finally {
+    window.clearTimeout(timeout);
   }
   let value = {};
   try {
@@ -124,9 +144,11 @@ async function request(url, body) {
     value = {};
   }
   if (!response.ok) {
-    const error = new Error(value.error || 'No se pudo confirmar la operación. Vuelva a intentarlo.');
+    const message = typeof value.error === 'string' ? value.error : value.error?.message;
+    const error = new Error(message || 'No se pudo confirmar la operación. Vuelva a intentarlo.');
     error.status = response.status;
     error.payload = value;
+    error.data = value;
     throw error;
   }
   return value;
@@ -149,7 +171,7 @@ function mesaOperationError(error, operation) {
 }
 
 function isAmbiguousReceiveFailure(error) {
-  if (error?.kind === 'network') return true;
+  if (['network', 'timeout'].includes(error?.kind)) return true;
   const status = Number(error?.status);
   return status >= 500 || [408, 425, 429].includes(status);
 }
@@ -168,14 +190,44 @@ function cycleMatches(unit, target) {
 }
 
 function receiveAttemptMatches(unit, receipt, target, requestId) {
-  if (!unit || !receipt || !cycleMatches(unit, target)) return false;
+  if (!receipt || !target) return false;
+  if (unit && !cycleMatches(unit, target)) return false;
+  const receiptOperation = receipt.operation_id ?? receipt.operationId;
+  const targetOperation = target.operation_id ?? target.operationId;
+  if (targetOperation != null && receiptOperation != null && String(receiptOperation) !== String(targetOperation)) return false;
+  const receiptRequest = receipt.request_id ?? receipt.receive_request_id ?? receipt.idempotency_key;
+  if (requestId && receiptRequest != null && String(receiptRequest) !== String(requestId)) return false;
+  const operationMatches = targetOperation != null && receiptOperation != null
+    && String(receiptOperation) === String(targetOperation);
+  const requestMatches = requestId && receiptRequest != null
+    && String(receiptRequest) === String(requestId);
   if (target?.cycle_id) {
     const receiptCycle = receipt.cycle_id ?? receipt.receive_cycle_id ?? receipt.unit_cycle_id;
-    return receiptCycle != null && String(receiptCycle) === String(target.cycle_id);
+    // Central's receipt cycle may be an ordinal while the scanned unit carries
+    // a UUID cycle. An operation/request match is stronger evidence than that
+    // display field and permits recovery when /state omits units.
+    return (receiptCycle != null && String(receiptCycle) === String(target.cycle_id))
+      || operationMatches
+      || requestMatches;
   }
-  const receiptRequest = receipt.request_id ?? receipt.receive_request_id ?? receipt.idempotency_key;
-  const unitRequest = unit.request_id ?? unit.receive_request_id ?? unit.idempotency_key;
-  return Boolean(requestId && [receiptRequest, unitRequest].some(value => value != null && String(value) === String(requestId)));
+  const unitRequest = unit?.request_id ?? unit?.receive_request_id ?? unit?.idempotency_key;
+  return Boolean(operationMatches || requestMatches || (requestId && unitRequest != null && String(unitRequest) === String(requestId)));
+}
+
+function receiveCycleConflict(error, target) {
+  if (Number(error?.status) !== 409 || !target) return false;
+  const payload = error?.payload || error?.data || {};
+  const details = payload.details && typeof payload.details === 'object' ? payload.details : {};
+  const currentCycle = payload.cycle_id
+    ?? payload.receive_cycle_id
+    ?? payload.unit_cycle_id
+    ?? payload.current_cycle_id
+    ?? details.cycle_id
+    ?? details.receive_cycle_id
+    ?? details.unit_cycle_id
+    ?? details.current_cycle_id;
+  if (target.cycle_id == null || currentCycle == null) return false;
+  return String(currentCycle) !== String(target.cycle_id);
 }
 
 function otContext(unit) {
@@ -213,12 +265,38 @@ function UnitIdentity({ unit, label = 'Identidad seleccionada' }) {
   );
 }
 
-function ReturnPrintControls({ code, kind = 'retorno' }) {
+function ReturnPrintControls({ code, kind = 'retorno', printKey = '', operationId = '', autoPrint = false }) {
   const [printerStatus, setPrinterStatus] = useState(null);
   const [printerName, setPrinterName] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [manualPrintKey, setManualPrintKey] = useState(printKey);
+  const [newPrintIntentRequired, setNewPrintIntentRequired] = useState(false);
   const previewUrl = `/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}.svg?formato=50x50`;
+
+  useEffect(() => {
+    setManualPrintKey(printKey);
+    setNewPrintIntentRequired(false);
+  }, [printKey]);
+
+  const printErrorMessage = (error) => {
+    if (error.payload?.code === 'LABEL_KIND_MISMATCH') {
+      return `${kind === 'identidad' ? 'Identidad creada.' : 'Ingreso registrado.'} ${error.message} Reabra el comprobante correcto y reintente solo la impresión.`;
+    }
+    if (error.payload?.code === 'RECEIPT_CYCLE_MISMATCH') {
+      return `${kind === 'identidad' ? 'Identidad creada.' : 'Ingreso registrado.'} ${error.message}`;
+    }
+    const uncertain = error.payload?.safe_to_retry === false;
+    const subject = kind === 'identidad' ? 'Identidad creada.' : 'Ingreso registrado.';
+    return `${subject} ${error.message} ${uncertain
+      ? 'Revise físicamente antes de reintentar solo la impresión.'
+      : 'Conecte la impresora y reintente solo la impresión.'}`;
+  };
+
+  const choosePrinter = (status) => {
+    if (status?.configured && status.available?.includes(status.configured)) return status.configured;
+    return status?.available?.length === 1 ? status.available[0] : '';
+  };
 
   const loadPrinters = async () => {
     setBusy(true);
@@ -237,16 +315,63 @@ function ReturnPrintControls({ code, kind = 'retorno' }) {
     if (!printerName) return;
     setBusy(true);
     setFeedback(null);
+    const attemptKey = newPrintIntentRequired && printKey
+      ? `${printKey}:retry:${getRequestId()}`
+      : manualPrintKey;
+    setNewPrintIntentRequired(false);
     try {
-      const value = await request(`/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}/print`, { printer_name: printerName });
+      const value = await request(`/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}/print`, {
+        printer_name: printerName,
+        expected_kind: kind,
+        ...(operationId ? { expected_operation_id: operationId } : {}),
+        ...(attemptKey ? { print_key: attemptKey } : {}),
+      });
       setFeedback({ type: 'success', text: `${value.copies === 1 ? '1 copia enviada' : '2 copias enviadas'} a la cola Windows ${value.printer_name}.` });
     } catch (error) {
-      const uncertain = error.payload?.safe_to_retry === false;
-      setFeedback({ type: 'error', text: `${error.message} ${uncertain ? 'No repita el pesaje; revise físicamente antes de reintentar solo la impresión.' : 'El retorno se conserva; conecte la impresora y reintente solo la impresión.'}` });
+      if (error.payload?.safe_to_retry === false) setNewPrintIntentRequired(true);
+      setFeedback({ type: 'error', text: printErrorMessage(error) });
     } finally {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!autoPrint || !printKey) return undefined;
+    let active = true;
+    setBusy(true);
+    setFeedback(null);
+    (async () => {
+      try {
+        const status = await request('/api/mesa/printer/status');
+        if (!active) return;
+        setPrinterStatus(status);
+        const selected = choosePrinter(status);
+        if (!selected) {
+          setFeedback({
+            type: 'error',
+            text: `${kind === 'identidad' ? 'Identidad creada.' : 'Ingreso registrado.'} No hay una única cola TSC disponible/configurada; reintente solo la impresión.`,
+          });
+          return;
+        }
+        setPrinterName(selected);
+        const value = await request(`/api/mesa/retornos/etiquetas/${encodeURIComponent(code)}/print`, {
+          printer_name: selected,
+          print_key: printKey,
+          expected_kind: kind,
+          ...(operationId ? { expected_operation_id: operationId } : {}),
+        });
+        if (active) {
+          setFeedback({ type: 'success', text: `${value.copies === 1 ? '1 copia enviada' : '2 copias enviadas'} a la cola Windows ${value.printer_name}.` });
+        }
+      } catch (error) {
+        if (error.payload?.safe_to_retry === false) setNewPrintIntentRequired(true);
+        if (active) setFeedback({ type: 'error', text: printErrorMessage(error) });
+      } finally {
+        if (active) setBusy(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [autoPrint, code, operationId, printKey]);
 
   return (
     <div className="mesa-return-print-controls">
@@ -263,7 +388,7 @@ function ReturnPrintControls({ code, kind = 'retorno' }) {
             {printerStatus.available.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
           {printerStatus.available.length === 0 && <small role="status">No hay impresoras Windows conectadas.</small>}
-          <button type="button" className="btn btn-primary" onClick={printPhysical} disabled={!printerName || busy}>Imprimir {kind === 'identidad' ? 1 : 2} {kind === 'identidad' ? 'copia' : 'copias'}</button>
+          <button type="button" className="btn btn-primary" onClick={printPhysical} disabled={!printerName || busy}>{newPrintIntentRequired ? 'Reintentar impresión (nueva intención)' : `Imprimir ${kind === 'identidad' ? 1 : 2} ${kind === 'identidad' ? 'copia' : 'copias'}`}</button>
         </>
       )}
       {feedback && <p className={`mesa-return-print-feedback ${feedback.type}`} role={feedback.type === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
@@ -301,7 +426,7 @@ function WeightInput({ value, onChange, disabled, manual = true }) {
   );
 }
 
-export default function MesaReturnsPilot({ showExamples = false }) {
+export default function MesaReturnsPilot() {
   const [mode, setMode] = useState(readMode);
   const [units, setUnits] = useState([]);
   const [receipts, setReceipts] = useState([]);
@@ -315,10 +440,13 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   const [receivingPending, setReceivingPending] = useState(Boolean(readPending()));
   const [receiveRequestId, setReceiveRequestId] = useState('');
   const receiveInputRef = useRef(null);
+  const receiveLockRef = useRef(false);
   const [receiveResult, setReceiveResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [returnsEnabled, setReturnsEnabled] = useState(true);
+  const [returnsDisabledReason, setReturnsDisabledReason] = useState('');
   const { scaleStatus, scaleStatusWarning, scaleConnection } = useStationScaleStatus();
   const scaleCaptures = useRef(new Map());
   const { notices, notify: setNotice, dismiss } = useMesaNotices();
@@ -332,12 +460,38 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   const refreshState = async () => {
     const value = await request(STATE_URL);
     if (!Array.isArray(value?.units) || !Array.isArray(value?.receipts)) throw new Error('Catálogo incompleto');
-    // En el piloto las seis mangas de ejemplo pertenecen a la misma OT ficticia.
-    const nextUnits = (value.units || []).map((unit) =>
-      showExamples && /^OFDEMO-OT101-M00[1-6]$/.test(unit.code)
-        ? { ot_date: '2026-11-17', ot_shift: 'DIA', ...unit }
-        : unit
-    );
+    const enabled = value.retornos_habilitados !== false;
+    setReturnsEnabled(enabled);
+    setReturnsDisabledReason(enabled ? '' : (value.retornos_mensaje || value.retornos_motivo || value.reason || 'La recepción de retornos está deshabilitada en Central.'));
+    const stateUnits = value.units || [];
+    const stateUnitCodes = new Set(stateUnits.map((unit) => normalizeCode(unit.code)));
+    const latestReceiptByCode = new Map();
+    (value.receipts || []).forEach((receipt) => {
+      if (!receipt?.code) return;
+      const key = normalizeCode(receipt.code);
+      const previous = latestReceiptByCode.get(key);
+      if (!previous || (Date.parse(receipt.created_at || '') || 0) >= (Date.parse(previous.created_at || '') || 0)) {
+        latestReceiptByCode.set(key, receipt);
+      }
+    });
+    const receiptUnits = Array.from(latestReceiptByCode.values())
+      .filter((receipt) => receipt?.code && !stateUnitCodes.has(normalizeCode(receipt.code)))
+      .map((receipt) => {
+        const labelId = receipt.label_id || receipt.labelId;
+        const qrValue = receipt.qr_value || receipt.qrValue;
+        return {
+          code: receipt.code,
+          label_id: labelId,
+          qr_value: qrValue,
+          aliases: [receipt.code, ...(labelId ? [`L1|${labelId}`] : []), ...(qrValue ? [qrValue] : []), ...(receipt.aliases || [])],
+          piece: receipt.piece || receipt.pieza || 'Sin pieza informada',
+          color: receipt.color || 'Sin color informado',
+          lot: receipt.lot || null,
+          status: 'received',
+          origins: receipt.origins || [],
+        };
+      });
+    const nextUnits = [...stateUnits, ...receiptUnits];
     setUnits(nextUnits);
     const knownOrigins = readJson(ORIGINS_KEY, {});
     const nextReceipts = value.receipts.map((receipt) => ({
@@ -358,7 +512,19 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       });
       const firstLot = recovered.lot || origins[0]?.lot || null;
       const sameLot = origins.every((origin) => (origin.lot || null) === firstLot);
-      setPendingUnion({ code: recovered.code, piece: recovered.piece || origins[0]?.piece, color: recovered.color || origins[0]?.color, color_hex: recovered.color_hex || origins[0]?.color_hex, lot: sameLot ? firstLot : null, origins });
+      const livePending = pendingUnion?.code && normalizeCode(pendingUnion.code) === normalizeCode(recovered.code)
+        ? pendingUnion
+        : null;
+      setPendingUnion({
+        code: recovered.code,
+        piece: recovered.piece || origins[0]?.piece,
+        color: recovered.color || origins[0]?.color,
+        color_hex: recovered.color_hex || origins[0]?.color_hex,
+        lot: sameLot ? firstLot : null,
+        origins,
+        ...(livePending?.printKey ? { printKey: livePending.printKey } : {}),
+        ...(livePending?.autoPrint === true ? { autoPrint: true } : {}),
+      });
       setReceivingPending(true);
     } else {
       setPendingUnion(null);
@@ -384,6 +550,12 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!loading && !returnsEnabled) {
+      setNotice({ type: 'error', text: returnsDisabledReason || 'Los retornos están deshabilitados en Central.' });
+    }
+  }, [loading, returnsEnabled, returnsDisabledReason]);
 
   useEffect(() => {
     if (!pendingUnion || !receivingPending) return undefined;
@@ -454,7 +626,6 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   };
   const findUnit = (value) => resolveUnit(value).unit;
   const requestSlot = requestSlotFor;
-  const availableUnits = units.filter((unit) => unit.status === 'available');
   const pendingUnions = useMemo(() => {
     const fromState = units.filter((unit) => unit.status === 'pending').map((unit) => ({
       code: unit.code,
@@ -524,7 +695,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   };
 
   const createUnion = async () => {
-    if (selectedCodes.length < 2 || controlsDisabled) return;
+    if (selectedCodes.length < 2 || !returnsEnabled || controlsDisabled) return;
     setBusy(true);
     try {
       const labelIds = Object.fromEntries(selectedCodes.filter((code) => selectedLabelIds[code]).map((code) => [code, selectedLabelIds[code]]));
@@ -534,7 +705,16 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       if (!code) throw new Error('No se recibió el código de la unión. Reintente con las mismas mangas.');
       const firstLot = selectedUnits[0]?.lot || null;
       const sameLot = selectedUnits.every((unit) => (unit.lot || null) === firstLot);
-      const nextPending = { code, piece: selectedUnits[0]?.piece, color: selectedUnits[0]?.color, color_hex: selectedUnits[0]?.color_hex, lot: sameLot ? firstLot : null, origins: selectedUnits };
+      const nextPending = {
+        code,
+        piece: selectedUnits[0]?.piece,
+        color: selectedUnits[0]?.color,
+        color_hex: selectedUnits[0]?.color_hex,
+        lot: sameLot ? firstLot : null,
+        origins: selectedUnits,
+        printKey: `identity:${code}`,
+        autoPrint: true,
+      };
       window.localStorage.setItem(PENDING_KEY, JSON.stringify(nextPending));
       const knownOrigins = readJson(ORIGINS_KEY, {});
       knownOrigins[code] = selectedUnits;
@@ -577,6 +757,10 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   const scanReceiveCode = (rawCode) => {
     const resolved = resolveUnit(rawCode);
     if (controlsDisabled) return;
+    if (!returnsEnabled) {
+      setNotice({ type: 'error', text: returnsDisabledReason || 'Los retornos están deshabilitados en Central.' });
+      return;
+    }
     if (resolved.error) {
       setReceiveUnit(null);
       setReceiveResult(null);
@@ -650,7 +834,8 @@ export default function MesaReturnsPilot({ showExamples = false }) {
   };
 
   const receive = async () => {
-    if (!receiveUnit || !receiveReady || controlsDisabled || alreadyReceived) return;
+    if (receiveLockRef.current || !returnsEnabled || !receiveUnit || !receiveReady || controlsDisabled || alreadyReceived) return;
+    receiveLockRef.current = true;
     setBusy(true);
     let capturingScale = false;
     let scaleCapture = null;
@@ -658,9 +843,9 @@ export default function MesaReturnsPilot({ showExamples = false }) {
     let code = null;
     try {
       code = normalizeCode(receiveUnit.code);
-      const requestId = receiveRequestId || getRequestId();
+      let requestId = receiveRequestId || getRequestId();
       captureKey = scaleCaptureSlotFor(receiveUnit, requestId);
-      const previous = scaleCaptures.current.get(captureKey) || {};
+      let previous = scaleCaptures.current.get(captureKey) || {};
       let confirmedWeight = currentWeight;
       scaleCapture = previous;
       if (accuraMode) {
@@ -668,16 +853,33 @@ export default function MesaReturnsPilot({ showExamples = false }) {
         const liveAtClick = Number(liveScaleKg);
         if (retryingConfirmedCapture) {
           confirmedWeight = previous.kg;
-        } else if (previous.token && weightValue(previous.kg)) {
-          if (!scaleStatus.disponible || scaleStatus.base !== 'NT' || !scaleIsStable || Number(previous.kg) !== liveAtClick) {
-            setNotice({ type: 'error', text: 'La captura conservada no coincide con el visor estable. Espere que la lectura vuelva a coincidir y reintente.' });
+        } else if (previous.token && weightValue(previous.kg)
+          && scaleStatus.disponible && scaleStatus.base === 'NT' && scaleIsStable
+          && Number(previous.kg) === liveAtClick) {
+          // Reusing the frozen reading also reuses the persisted envelope/key.
+          confirmedWeight = previous.kg;
+        } else {
+          const frozenReadingDiffers = previous.token && weightValue(previous.kg)
+            && scaleStatus.disponible && scaleStatus.base === 'NT' && scaleIsStable
+            && Number(previous.kg) !== liveAtClick;
+          if (frozenReadingDiffers) {
+            // A definitive central rejection can leave its frozen envelope in
+            // mesa_envio_pesaje. Keep that key when the operator retries the
+            // same reading; a genuinely new live reading starts a fresh
+            // idempotent intent so the old envelope cannot cause a local 409.
+            requestId = getRequestId();
+            const requestIds = readJson(REQUEST_KEY, {});
+            requestIds[requestSlot(receiveUnit)] = requestId;
+            window.localStorage.setItem(REQUEST_KEY, JSON.stringify(requestIds));
+            setReceiveRequestId(requestId);
+            captureKey = scaleCaptureSlotFor(receiveUnit, requestId);
+            previous = {};
+            scaleCapture = null;
+          }
+          if (!accuraReceiveReady) {
+            setNotice({ type: 'error', text: scaleStatus.estable === false ? 'La lectura Accura aún se está estabilizando. Espere ST y reintente.' : 'La balanza Accura debe estar disponible en base NT con un peso NETO mayor que 0.' });
             return;
           }
-          confirmedWeight = previous.kg;
-        } else if (!accuraReceiveReady) {
-          setNotice({ type: 'error', text: scaleStatus.estable === false ? 'La lectura Accura aún se está estabilizando. Espere ST y reintente.' : 'La balanza Accura debe estar disponible en base NT con un peso NETO mayor que 0.' });
-          return;
-        } else {
           const operationId = previous.operationId || getRequestId();
           capturingScale = true;
           const value = await captureMesaScale({ codigo: code, token: previous.token, operationId });
@@ -704,13 +906,20 @@ export default function MesaReturnsPilot({ showExamples = false }) {
         ...(receiveUnit.label_id ? { label_id: receiveUnit.label_id } : {}),
         net_kg: confirmedWeight,
         request_id: requestId,
+        operation_id: requestId,
         ...(scaleCapture?.token ? { scale_token: scaleCapture.token } : {}),
       });
       if (value?.code !== receiveUnit.code || !weightValue(value.net_kg) || Number(value.net_kg) !== Number(confirmedWeight)) {
         throw new Error('Comprobante incompleto');
       }
       const originDetails = receiveUnit.originDetails || (receiveUnit.origins || []).map((code) => findUnit(code) || { code });
-      const receipt = { ...value, origins: originDetails };
+      const receipt = {
+        ...value,
+        request_id: value.request_id || requestId,
+        print_key: value.print_key || requestId,
+        autoPrint: true,
+        origins: originDetails,
+      };
       const knownOrigins = readJson(ORIGINS_KEY, {});
       knownOrigins[normalizeCode(value.code)] = originDetails;
       window.localStorage.setItem(ORIGINS_KEY, JSON.stringify(knownOrigins));
@@ -726,7 +935,8 @@ export default function MesaReturnsPilot({ showExamples = false }) {
         setPendingUnion(null);
         setReceivingPending(false);
       }
-      try { await refreshState(); } catch { /* la confirmación ya fue devuelta por receive */ }
+      // El comprobante y la etiqueta no deben esperar el polling global de estado.
+      refreshState().catch(() => { /* la confirmación ya fue devuelta por receive */ });
       setReceiveInput('');
       setReceiveUnit(null);
       setNetWeight('');
@@ -734,18 +944,21 @@ export default function MesaReturnsPilot({ showExamples = false }) {
       window.setTimeout(() => receiveInputRef.current?.focus(), 0);
       notifyStep({ type: 'success', text: `Retorno confirmado: ${value.code}. El ingreso se registró una sola vez.` });
     } catch (error) {
-      if ([404,409].includes(error.status)) {
+      if (receiveCycleConflict(error, receiveUnit)) {
         try {
           const latest = await refreshState();
           const targetUnit = receiveUnit;
           const targetCode = normalizeCode(targetUnit.code);
+          const matchingUnit = latest.units.find(unit => normalizeCode(unit.code) === targetCode && cycleMatches(unit, targetUnit));
           const receipt = latest.receipts.find(item => normalizeCode(item.code) === targetCode && receiveAttemptMatches(
-            latest.units.find(unit => normalizeCode(unit.code) === targetCode && cycleMatches(unit, targetUnit)),
+            matchingUnit,
             item,
             targetUnit,
             receiveRequestId,
           ));
-          const unit = latest.units.find(candidate => normalizeCode(candidate.code) === targetCode && cycleMatches(candidate, targetUnit));
+          // Central may omit units from /state after commitment; the scanned
+          // identity remains the safe presentation context for that receipt.
+          const unit = matchingUnit || (receipt ? targetUnit : null);
           setNetWeight('');
           if (receipt && unit) {
             const origins = unit.origins.map(code => latest.units.find(item => item.code === code) || { code });
@@ -754,7 +967,10 @@ export default function MesaReturnsPilot({ showExamples = false }) {
             notifyStep({ type: 'info', text: 'Esta manga ya tiene una recepción registrada.' });
             return;
           }
-          const nextCycleUnit = latest.units.find(candidate => normalizeCode(candidate.code) === targetCode && candidate.status === 'available');
+          const nextCycleUnit = latest.units.find(candidate => normalizeCode(candidate.code) === targetCode
+            && candidate.status === 'available'
+            && candidate.cycle_id != null
+            && String(candidate.cycle_id) !== String(targetUnit.cycle_id));
           if (nextCycleUnit) {
             const requestIds = readJson(REQUEST_KEY, {});
             const nextRequestId = requestIds[requestSlot(nextCycleUnit)] || getRequestId();
@@ -774,6 +990,28 @@ export default function MesaReturnsPilot({ showExamples = false }) {
           setNotice({ type: 'error', text: mesaOperationError(error, 'load') });
           return;
         }
+      } else if (Number(error?.status) === 409) {
+        // Un rechazo de dominio (p. ej. puesta en marcha cerrada) no es un cambio de ciclo.
+        // Conservar identidad, request_id, peso y captura permite recuperar sin duplicar.
+        notifyStep({ type: 'error', text: error.message || mesaOperationError(error, 'receive') });
+        // El estado se consulta en segundo plano: si Central ya comprometió la recepción,
+        // el comprobante se recupera por la misma identidad/request_id sin bloquear el aviso.
+        const targetUnit = receiveUnit;
+        const targetRequestId = receiveRequestId;
+        refreshState().then((latest) => {
+          const targetCode = normalizeCode(targetUnit?.code);
+          const currentUnit = latest.units.find(candidate => normalizeCode(candidate.code) === targetCode);
+          const receipt = latest.receipts.find(item => normalizeCode(item.code) === targetCode
+            && receiveAttemptMatches(currentUnit || targetUnit, item, targetUnit, targetRequestId));
+          if (!receipt) return;
+          const unit = currentUnit || targetUnit;
+          const origins = (unit.origins || []).map(originCode => latest.units.find(item => item.code === originCode) || { code: originCode });
+          setReceiveUnit({ ...unit, label_id: targetUnit.label_id, originDetails: origins });
+          setReceiveResult({ ...receipt, origins, autoPrint: false });
+          setNetWeight('');
+          notifyStep({ type: 'info', text: 'Esta manga ya tiene una recepción registrada.' });
+        }).catch(() => { /* el rechazo visible y el contexto local permanecen */ });
+        return;
       }
       if (accuraMode && scaleCapture?.token && isExpiredScaleToken(error)) {
         scaleCaptures.current.delete(captureKey);
@@ -790,17 +1028,8 @@ export default function MesaReturnsPilot({ showExamples = false }) {
           : mesaOperationError(error, 'receive'),
       });
     } finally {
+      receiveLockRef.current = false;
       setBusy(false);
-    }
-  };
-
-  const loadExample = (code) => {
-    if (mode === 'union') {
-      setUnionInput(code);
-      addOriginCode(code);
-    } else {
-      setReceiveInput(code);
-      scanReceiveCode(code);
     }
   };
 
@@ -820,6 +1049,14 @@ export default function MesaReturnsPilot({ showExamples = false }) {
     window.localStorage.setItem(MODE_KEY, nextMode);
   };
 
+  const latestReceiptForCode = (receipt) => receipts.reduce((latest, candidate) => {
+    if (normalizeCode(candidate.code) !== normalizeCode(receipt.code)) return latest;
+    if (!latest) return candidate;
+    const latestTime = Date.parse(latest.created_at || '') || 0;
+    const candidateTime = Date.parse(candidate.created_at || '') || 0;
+    return candidateTime >= latestTime ? candidate : latest;
+  }, null);
+
   const renderReceiveFlow = (headingId, headingText, unionContext = false) => (
     <section className="mesa-flow-section" aria-labelledby={headingId}>
       <div className="mesa-section-heading"><div><h2 id={headingId}>{headingText}</h2></div></div>
@@ -827,7 +1064,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
         <section className="mesa-pending-union" aria-label="Unión pendiente de pesaje">
           <div className="mesa-pending-copy"><span>Unión pendiente</span><strong>{pendingUnion.code}</strong><p>Imprima la etiqueta y escanee sus barras antes de pesar la unión.</p><ul className="mesa-pending-origins">{pendingUnion.origins.map((origin) => <li key={origin.code}>{origin.code} · {otContext(origin)}</li>)}</ul></div>
           <div className="mesa-pending-actions">
-            <ReturnPrintControls code={pendingUnion.code} kind="identidad" />
+            <ReturnPrintControls code={pendingUnion.code} kind="identidad" printKey={pendingUnion.printKey} autoPrint={pendingUnion.autoPrint === true} />
             {!receivingPending && (
               <button type="button" className="btn btn-secondary" disabled={controlsDisabled} onClick={() => {
                 setReceivingPending(true);
@@ -904,7 +1141,7 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                     <p className="mesa-origin-rule">Las mangas deben compartir pieza y color.</p>
                   </div>
                 ) : <p className="mesa-empty-line">Aún no hay orígenes. Comience con la etiqueta de una manga disponible.</p>}
-                <button type="button" className="btn btn-primary mesa-wide-action" onClick={createUnion} disabled={selectedCodes.length < 2 || controlsDisabled}>Crear identidad de unión</button>
+                <button type="button" className="btn btn-primary mesa-wide-action" onClick={createUnion} disabled={selectedCodes.length < 2 || !returnsEnabled || controlsDisabled}>Crear identidad de unión</button>
               </section>
               {pendingUnion && renderReceiveFlow('mesa-union-receive-title', 'Pesar la unión creada', true)}
             </>
@@ -930,24 +1167,11 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                   <WeightInput value={netWeight} onChange={setNetWeight} disabled={!manualMode || !receiveUnit || controlsDisabled || Boolean(alreadyReceived)} />
                 </div>
               )}
-              <button type="button" className="btn btn-primary mesa-wide-action" onClick={receive} disabled={!receiveUnit || !receiveReady || controlsDisabled || Boolean(alreadyReceived)}>{busy ? 'Capturando y confirmando…' : alreadyReceived ? 'Ingreso ya registrado' : 'Pesar y recibir'}</button>
-               {receiveResult && <section className="mesa-success-result" aria-label="Retorno confirmado"><div className="mesa-success-copy"><strong>{receiveResult.net_kg} kg netos registrados</strong><span>Movimiento único confirmado para {receiveResult.code} · {receiptTime(receiveResult.created_at)}</span>{receiveResult.origins?.length > 0 && <span>Procedencias: {receiveResult.origins.map((origin) => `${origin.code} · ${otContext(origin)}`).join(' · ')}</span>}</div><ReturnPrintControls code={receiveResult.code} /></section>}
+              <button type="button" className="btn btn-primary mesa-wide-action" onClick={receive} disabled={!returnsEnabled || !receiveUnit || !receiveReady || controlsDisabled || Boolean(alreadyReceived)}>{busy ? 'Capturando y confirmando…' : alreadyReceived ? 'Ingreso ya registrado' : 'Pesar y recibir'}</button>
+               {receiveResult && <section className="mesa-success-result" aria-label="Retorno confirmado"><div className="mesa-success-copy"><strong>{receiveResult.net_kg} kg netos registrados</strong><span>Movimiento único confirmado para {receiveResult.code} · {receiptTime(receiveResult.created_at)}</span>{receiveResult.origins?.length > 0 && <span>Procedencias: {receiveResult.origins.map((origin) => `${origin.code} · ${otContext(origin)}`).join(' · ')}</span>}</div><ReturnPrintControls code={receiveResult.code} operationId={receiveResult.operation_id || receiveResult.request_id} printKey={receiveResult.print_key || receiveResult.request_id} autoPrint={receiveResult.autoPrint === true} /></section>}
             </div>
            </section>
-         <aside className="mesa-reference-column mesa-tools" aria-label="Herramientas de la estación">
-          {showExamples && (
-            <details className="panel">
-              <summary className="mesa-tools-summary">Pruebas sin lector · {availableUnits.length} mangas disponibles</summary>
-              <div className="panel-body mesa-example-list">
-                {availableUnits.map((unit) => (
-                  <div className="mesa-example-row" key={unit.code}>
-                    <div><strong>{unit.code}</strong><span>{unit.piece} · {unit.color} · {otContext(unit)}</span></div>
-                    <button type="button" className="btn btn-secondary" onClick={() => loadExample(unit.code)} disabled={controlsDisabled}>Cargar código</button>
-                  </div>
-                ))}
-              </div>
-            </details>
-           )}
+        {(pendingUnions.length > 0 || receipts.length > 0) && <aside className="mesa-reference-column mesa-tools" aria-label="Herramientas de la estación">
           {pendingUnions.length > 0 && (
             <details className="panel">
               <summary className="mesa-tools-summary">Uniones pendientes ({pendingUnions.length})</summary>
@@ -978,13 +1202,15 @@ export default function MesaReturnsPilot({ showExamples = false }) {
                 {receipts.slice().reverse().map((receipt) => (
                   <li key={`${receipt.code}:${receipt.cycle_id || receipt.request_id || receipt.created_at}`}>
                     <div><strong>{receipt.code}</strong><span>{receipt.net_kg} kg · Recibido el {receiptTime(receipt.created_at)}</span></div>
-                     <ReturnPrintControls code={receipt.code} />
+                    {latestReceiptForCode(receipt) === receipt
+                      ? <ReturnPrintControls code={receipt.code} operationId={receipt.operation_id || receipt.request_id} />
+                      : <small role="status">Comprobante histórico de un ciclo anterior. La reimpresión se mantiene en el comprobante más reciente.</small>}
                   </li>
                 ))}
               </ul>
             </details>
           )}
-        </aside>
+        </aside>}
       </div>
 
       <MesaNotices notices={notices} dismiss={dismiss} />

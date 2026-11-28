@@ -215,6 +215,77 @@ def test_return_label_routes_use_pilot_sqlite_identity(tmp_path):
     assert b"QRCODE" not in tspl.data
 
 
+def test_return_print_key_deduplicates_one_2up_job_and_replays_receipt(tmp_path):
+    class Central:
+        def label(self, code, area):
+            return {"codigo": code, "label_id": "00000000-0000-4000-8000-000000000323", "qr_value": compact_qr_value("00000000-0000-4000-8000-000000000323"), "pieza": "Tapa", "color": "Azul", "zona": "Retorno", "neto": "5.800"}
+
+    driver = FakeWin32()
+    app = create_app(tmp_path / "mesa-return-print-dedupe.sqlite3")
+    app.extensions["mesa_central"] = Central()
+    app.extensions["mesa_printer_service"] = MesaPrinterService(driver)
+    client = app.test_client()
+    payload = {"printer_name": "TSC-ESTACION-2", "print_key": "return:request-1", "expected_kind": "retorno"}
+
+    first = client.post("/api/mesa/retornos/etiquetas/RET-DEDUPE/print", json=payload)
+    replay = client.post("/api/mesa/retornos/etiquetas/RET-DEDUPE/print", json=payload)
+
+    assert first.status_code == 202
+    assert replay.status_code == 202
+    assert replay.get_json()["replayed"] is True
+    assert len([call for call in driver.calls if isinstance(call, tuple) and call[0] == "write"]) == 1
+
+
+def test_return_print_expected_kind_prevents_printing_identity_as_return(tmp_path):
+    class Central:
+        def label(self, code, area):
+            return {"codigo": code, "pieza": "Tapa", "color": "Azul", "zona": "Retorno"}
+
+    driver = FakeWin32()
+    app = create_app(tmp_path / "mesa-return-print-kind.sqlite3")
+    app.extensions["mesa_central"] = Central()
+    app.extensions["mesa_printer_service"] = MesaPrinterService(driver)
+    response = app.test_client().post(
+        "/api/mesa/retornos/etiquetas/RET-KIND/print",
+        json={"printer_name": "TSC-ESTACION-2", "print_key": "return:request-2", "expected_kind": "retorno"},
+    )
+
+    assert response.status_code == 409
+    assert response.get_json()["code"] == "LABEL_KIND_MISMATCH"
+    assert not any(call[0] == "write" for call in driver.calls if isinstance(call, tuple))
+
+
+def test_return_print_rejects_stale_operation_before_reserving_or_writing(tmp_path):
+    class Central:
+        def label(self, code, area):
+            return {
+                "codigo": code, "label_id": "00000000-0000-4000-8000-000000000324",
+                "qr_value": compact_qr_value("00000000-0000-4000-8000-000000000324"),
+                "pieza": "Tapa", "color": "Azul", "zona": "Retorno", "neto": "5.800",
+                "receipt_operation_id": "op-B",
+            }
+
+    driver = FakeWin32()
+    app = create_app(tmp_path / "mesa-return-print-operation.sqlite3")
+    app.extensions["mesa_central"] = Central()
+    app.extensions["mesa_printer_service"] = MesaPrinterService(driver)
+    client = app.test_client()
+
+    stale = client.post(
+        "/api/mesa/retornos/etiquetas/RET-OP/print",
+        json={"printer_name": "TSC-ESTACION-2", "print_key": "print-A", "expected_kind": "retorno", "expected_operation_id": "op-A"},
+    )
+    assert stale.status_code == 409
+    assert stale.get_json()["code"] == "RECEIPT_CYCLE_MISMATCH"
+    assert not any(call[0] == "write" for call in driver.calls if isinstance(call, tuple))
+
+    current = client.post(
+        "/api/mesa/retornos/etiquetas/RET-OP/print",
+        json={"printer_name": "TSC-ESTACION-2", "print_key": "print-B", "expected_kind": "retorno", "expected_operation_id": "op-B"},
+    )
+    assert current.status_code == 202
+
+
 def test_historical_mesa_union_identity_uses_origins_metadata(tmp_path):
     app = create_app(tmp_path / "mesa-historical-union.sqlite3")
     with sqlite3.connect(app.config["MESA_DB_PATH"]) as connection:

@@ -121,6 +121,60 @@ def _measurement_envelope(db, path, data, key):
         return data
 
 
+def _enrich_state_receipts(db, result):
+    """Add the station request id to Central receipts using the frozen envelope.
+
+    Central's operation_id is UUIDv5 derived from the request id, while the
+    station UI keeps the original UUIDv4. The local envelope is the durable
+    correlation source; cycle_id is intentionally not used for this mapping.
+    """
+    if not isinstance(result, dict) or not isinstance(result.get("receipts"), list):
+        return result
+    operation_ids = {
+        str(receipt.get("operation_id") or receipt.get("operationId"))
+        for receipt in result["receipts"]
+        if isinstance(receipt, dict) and (receipt.get("operation_id") or receipt.get("operationId"))
+    }
+    if not operation_ids:
+        return result
+    try:
+        with closing(sqlite3.connect(db, timeout=8)) as conn:
+            rows = []
+            operation_list = list(operation_ids)
+            for start in range(0, len(operation_list), 500):
+                chunk = operation_list[start:start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows.extend(conn.execute(
+                    f"SELECT clave, contenido FROM mesa_envio_pesaje WHERE clave IN ({placeholders})",
+                    chunk,
+                ).fetchall())
+    except sqlite3.OperationalError:
+        return result
+    by_operation = {}
+    for operation_id, raw_content in rows:
+        try:
+            content = json.loads(raw_content)
+        except (TypeError, ValueError):
+            continue
+        request_id = content.get("request_id") if isinstance(content, dict) else None
+        if request_id:
+            by_operation[str(operation_id)] = str(request_id)
+    if not by_operation:
+        return result
+    enriched = []
+    for receipt in result["receipts"]:
+        if not isinstance(receipt, dict):
+            enriched.append(receipt)
+            continue
+        operation_id = receipt.get("operation_id") or receipt.get("operationId")
+        request_id = by_operation.get(str(operation_id)) if operation_id is not None else None
+        if request_id and not (receipt.get("request_id") or receipt.get("receive_request_id")):
+            enriched.append({**receipt, "request_id": request_id, "receive_request_id": request_id})
+        else:
+            enriched.append(receipt)
+    return {**result, "receipts": enriched}
+
+
 def bind_central(app, central):
     db = app.config["MESA_DB_PATH"]
     with closing(sqlite3.connect(db)) as conn, conn:
@@ -153,6 +207,8 @@ def bind_central(app, central):
             if path == "/inventario/estado" and query.get("vista") == "pendientes":
                 forward_path += "?vista=pendientes"
             result, status = central.call("GET", quote(forward_path, safe="/?=&"))
+            if path == "/state":
+                result = _enrich_state_receipts(db, result)
         else:
             data = request.get_json(silent=True) or {}
             if not isinstance(data, dict) or "captura" in data:

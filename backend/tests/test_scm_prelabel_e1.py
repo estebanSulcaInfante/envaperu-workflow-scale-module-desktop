@@ -316,3 +316,20 @@ def test_e1_max_capture_weight_stays_in_the_value_cell():
     svg = ScmPrelabelService()._e1_svg(payload, "POSTPESAJE", "24/11/2026 12:00")
     assert "1000,00 kg" in svg
     _assert_measured_width(svg, "1000,00 kg", 205)
+
+
+@pytest.mark.parametrize("correlativo", ["004", "999", "1000"])
+def test_e1_pre_rows_and_correlativo_stay_inside_their_columns(correlativo):
+    payload = _payload(
+        "PREPESAJE_TSPL_6",
+        correlativo=correlativo,
+        maquina="MAQUINA DE EXTRUSION HT-380-A-LINEA-LARGA",
+        operador="OPERADOR CON NOMBRE OPERATIVO EXTRA LARGO",
+        op="OP-000129-EXTRUSION-LARGA",
+    )
+    svg = ScmPrelabelService()._e1_svg(payload, "PREPESAJE", "24/11/2026 12:38")
+    _assert_measured_width(svg, "MÁQUINA: MAQUINA DE EXTRUSION HT-380-A-LINEA-LARGA", 236)
+    _assert_measured_width(svg, "OPE: OPERADOR CON NOMBRE OPERATIVO EXTRA LARGO", 236)
+    rendered_correlativo = str(int(correlativo))
+    _assert_measured_width(svg, rendered_correlativo, 115)
+    assert 'x="326" y="207"' in svg

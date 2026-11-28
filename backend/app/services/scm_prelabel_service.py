@@ -841,10 +841,10 @@ class ScmPrelabelService:
         step = 17 if payload.get("op") else 19
         row_size = 17 if payload.get("op") else 19
         for label, value in rows:
-            parts.append(cls._e1_fit_text(16, y, f"{label}: {'' if value is None else value}", 377, row_size))
+            parts.append(cls._e1_fit_text(16, y, f"{label}: {'' if value is None else value}", 236, row_size))
             y += step
         number = str(correlativo)
-        parts.append(cls._e1_text(326, 184, number, 96, anchor="middle", font_role="bold"))
+        parts.append(cls._e1_fit_text(326, 207, number, 115, 96, anchor="middle", font_role="bold", min_size=8))
         for left, top, width, height in _code128_b_bars(code):
             parts.append(f'<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="#111" data-role="barcode" />')
         parts.append(cls._e1_fit_text(200, 362, code, 370, 22, anchor="middle", font_role="bold"))

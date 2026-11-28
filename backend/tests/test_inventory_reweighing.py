@@ -285,10 +285,10 @@ def test_reweigh_sticker_has_code128_and_generic_code_route_cannot_forge_it(clie
         "neto": "8.000",
     }
     tspl = render_sticker(unit, "repesaje", "50x50", "tspl")
-    assert 'BAR 102,250,2,64' in tspl
-    assert 'TEXT 72,33,"3"' in tspl
-    assert 'TEXT 92,78,"2"' in tspl
-    assert '"OF000129-OT563-M004"' in tspl
+    assert tspl.startswith("SIZE 864 dot,382 dot\r\nGAP 45 dot,0 dot\r\n")
+    assert "QRCODE" not in tspl
+    assert tspl.count("PRINT 1,1") == 1
+    assert tspl.count("BAR ") > 100
     generic = client.post(
         "/api/mesa/inventario/etiquetas/OF000129-OT563-M004/repesaje/print",
         json={"printer_name": "never-used"},
@@ -308,5 +308,16 @@ def test_reweigh_code128_does_not_require_qr_label_in_central_strict_mode():
         },
         "repesaje", "50x50", "tspl", strict_qr=True,
     )
-    assert "REPESAJE DE INVENTARIO" in tspl
+    assert tspl.startswith("SIZE 864 dot,382 dot\r\nGAP 45 dot,0 dot\r\n")
+    assert "OF000129-OT563-M004" in render_sticker(
+        {
+            "codigo": "OF000129-OT563-M004",
+            "pieza": "TOLVA MINERO POWER",
+            "color": "VERDE SÓLIDO",
+            "bruto": "8.100",
+            "tara": "0.100",
+            "neto": "8.000",
+        },
+        "repesaje", "50x50", "svg", strict_qr=True,
+    )
     assert "QRCODE" not in tspl

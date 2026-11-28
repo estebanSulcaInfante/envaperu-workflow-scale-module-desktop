@@ -5,6 +5,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Python = (Resolve-Path -LiteralPath $Python).Path
+& $Python -c 'import waitress, resvg_py, PIL'
+if ($LASTEXITCODE -ne 0) { throw 'Faltan dependencias del renderer E1. Instale backend/requirements.txt antes de construir el paquete.' }
 $module = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $output = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 $work = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('e1-build-' + [guid]::NewGuid()))).FullName

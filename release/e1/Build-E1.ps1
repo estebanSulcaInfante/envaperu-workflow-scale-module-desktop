@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Python = (Resolve-Path -LiteralPath $Python).Path
-& $Python -c 'import waitress, resvg_py, PIL'
+& $Python -c 'import win32print, waitress, resvg_py, PIL'
 if ($LASTEXITCODE -ne 0) { throw 'Faltan dependencias del renderer E1. Instale backend/requirements.txt antes de construir el paquete.' }
 $module = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $output = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
@@ -18,7 +18,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo construir la interfaz E1.' }
 } finally { Pop-Location }
 $entry = Join-Path $module 'backend\run_e1_inventory.py'
-& $Python -m PyInstaller --noconfirm --onefile --console --noupx --name E1Inventario --log-level WARN --specpath $work --workpath (Join-Path $work 'build') --distpath (Join-Path $work 'dist') --add-data "${ui}:build/mesa-frontend" $entry
+& $Python -m PyInstaller --noconfirm --onefile --console --noupx --name E1Inventario --hidden-import win32print --log-level WARN --specpath $work --workpath (Join-Path $work 'build') --distpath (Join-Path $work 'dist') --add-data "${ui}:build/mesa-frontend" $entry
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo construir E1Inventario.exe.' }
 $dist = Join-Path $work 'dist'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-E1.ps1') -Destination $dist
